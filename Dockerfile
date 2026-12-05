@@ -78,7 +78,17 @@ WORKDIR /app
 # postgresql-client (psql — used to restore seed data on first boot).
 # --no-install-recommends keeps the install lean.
 # rm -rf removes the package index after install to reduce the layer size.
+#
+# `apt-get upgrade` brings the packages inherited from the base image (libpam,
+# zlib1g, libzstd1, ...) up to the latest Debian security fixes: the base image
+# is rebuilt less often than Debian publishes fixes, and `install` alone never
+# upgrades packages that are already present. APT_REFRESH is a date injected by
+# CI (deploy-image.yml); a new value invalidates this layer in the Buildx cache
+# so the upgrade is re-run instead of being served from a stale cache.
+ARG APT_REFRESH=unset
+ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && \
+    apt-get upgrade -y && \
     apt-get install -y --no-install-recommends stockfish wget postgresql-client && \
     rm -rf /var/lib/apt/lists/*
 
