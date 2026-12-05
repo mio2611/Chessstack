@@ -69,6 +69,12 @@ jobs:
             type=raw,value=deploy
             type=sha,prefix=sha-,format=short
 
+      # Date used as a Docker build-arg so the apt layer (security upgrades) is
+      # rebuilt at most once a day instead of being frozen by the Buildx cache.
+      - name: Compute apt refresh key
+        id: apt
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
@@ -79,5 +85,6 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             GIT_SHA=${{ github.sha }}
+            APT_REFRESH=${{ steps.apt.outputs.day }}
           cache-from: type=gha,scope=deploy-image
           cache-to: type=gha,mode=max,scope=deploy-image
