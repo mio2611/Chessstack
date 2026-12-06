@@ -1,0 +1,10 @@
+# Trivy ignore list, read by the image scan of security.yml and by the gate
+# of deploy-image.yml (Trivy picks up .trivyignore from the repo root).
+#
+# Emergency use only: a HIGH/CRITICAL finding that has a fix but must not
+# block a deployment. Commit it on a normal branch, never edit by hand.
+# One identifier per line, with a mandatory expiry date and a reason:
+#
+#   CVE-YYYY-NNNNN exp:YYYY-MM-DD   # reason, who reviewed
+#
+# Once the date passes, the entry stops applying and the gate fails again.
