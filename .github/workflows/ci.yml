@@ -49,14 +49,14 @@ jobs:
       # Step 1: Check out the repository code onto the GitHub-hosted machine.
       # Without this step, the machine has no code to work with.
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Step 2: Install the correct version of Node.js.
       # We pin to Node 22 because that matches the @types/node version in package.json.
       # cache: 'npm' tells GitHub to save the npm cache between runs so that
       # repeated CI runs don't have to re-download every package from scratch.
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
           cache: 'npm'
