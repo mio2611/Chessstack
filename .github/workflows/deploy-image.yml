@@ -16,6 +16,13 @@
 # so it takes noticeably longer than an amd64-only build (expect 15-25min).
 # This runs in the background on GitHub's infrastructure, it doesn't block
 # local work.
+#
+# Gate: nothing is pushed before the `scan` job passes. It builds the arm64
+# image (the architecture the NAS runs), scans it with Trivy and fails on
+# HIGH/CRITICAL findings that have a fix available (same settings as the
+# image-scan job of security.yml). `build-and-push` only runs if it succeeds.
+# To accept a known finding in an emergency, add it to .trivyignore with an
+# expiry date, in a normal branch.
 
 name: Deploy Image
 
@@ -35,8 +42,70 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  scan:
+    name: Scan Image (arm64)
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    outputs:
+      day: ${{ steps.apt.outputs.day }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Date used as a Docker build-arg so the apt layer (security upgrades) is
+      # rebuilt at most once a day instead of being frozen by the Buildx cache.
+      # Exposed as a job output so build-and-push uses the exact same value:
+      # the image that is pushed then reuses the apt layer that was scanned,
+      # even if the two jobs run on either side of midnight UTC.
+      - name: Compute apt refresh key
+        id: apt
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      # A multi-platform image cannot be loaded into the local Docker daemon,
+      # so the gate builds and scans arm64 only. Its layers are exported to a
+      # dedicated cache scope, which build-and-push reads, so the arm64 part
+      # of the final multi-arch build is not rebuilt.
+      - name: Build arm64 image for scanning
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          push: false
+          tags: chessstack:scan
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            APT_REFRESH=${{ steps.apt.outputs.day }}
+          cache-from: |
+            type=gha,scope=deploy-image
+            type=gha,scope=deploy-image-scan
+          cache-to: type=gha,mode=max,scope=deploy-image-scan
+
+      # Same settings as the image-scan job of security.yml. Trivy reads
+      # .trivyignore from the workspace root by default. No continue-on-error:
+      # if the vulnerability database cannot be downloaded, the job fails and
+      # nothing is pushed (fail-closed). Re-run the workflow to retry.
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: 'chessstack:scan'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          ignore-unfixed: true
+
   build-and-push:
     name: Build & Push Image
+    needs: scan
     runs-on: ubuntu-latest
 
     permissions:
@@ -79,5 +148,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             GIT_SHA=${{ github.sha }}
-          cache-from: type=gha,scope=deploy-image
+            APT_REFRESH=${{ needs.scan.outputs.day }}
+          cache-from: |
+            type=gha,scope=deploy-image
+            type=gha,scope=deploy-image-scan
           cache-to: type=gha,mode=max,scope=deploy-image
