@@ -1,0 +1,20 @@
+version: 2
+updates:
+  # GitHub Actions are pinned by commit SHA (with a "# vX.Y.Z" comment);
+  # Dependabot proposes the new SHA and keeps the comment in sync.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '07:00'
+      timezone: Europe/Paris
+    # Wait two weeks after a release before proposing it.
+    cooldown:
+      default-days: 14
+    groups:
+      github-actions:
+        patterns:
+          - '*'
+    commit-message:
+      prefix: 'ci'
