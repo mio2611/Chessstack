@@ -256,6 +256,11 @@
 	// Stats for the current line.
 	let lineCorrect = $state(0);
 	let lineTotal = $state(0);
+	// 1-based number of the user move to play (or being played), counted among
+	// user moves only so it matches lineTotal. lineStepIdx indexes all steps.
+	const lineUserMoveNumber = $derived(
+		Math.min(currentLine.slice(0, lineStepIdx).filter((s) => s.isUserMove).length + 1, lineTotal)
+	);
 
 	// Brief interstitial shown between lines.
 	let lineComplete = $state(false);
@@ -1596,7 +1601,7 @@
 				</div>
 				{#if currentLine.length > 0 && !lineComplete}
 					<div class="progress-sub">
-						Move {Math.min(lineStepIdx + 1, lineTotal)} of {lineTotal} in this line
+						Move {lineUserMoveNumber} of {lineTotal} in this line
 					</div>
 				{/if}
 			</div>
