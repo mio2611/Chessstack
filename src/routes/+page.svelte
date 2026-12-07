@@ -169,24 +169,6 @@
 		const diffDay = Math.round(diffHr / 24);
 		return `in ${diffDay}d`;
 	}
-
-	/**
-	 * Accuracy percentage for a session. Returns 0–100.
-	 */
-	function accuracy(reviewed: number, correct: number): number {
-		if (reviewed === 0) return 0;
-		return Math.round((correct / reviewed) * 100);
-	}
-
-	/**
-	 * CSS class for an accuracy block: green >80%, yellow 60–80%, red <60%.
-	 */
-	function accuracyClass(reviewed: number, correct: number): string {
-		const pct = accuracy(reviewed, correct);
-		if (pct >= 80) return 'acc-green';
-		if (pct >= 60) return 'acc-yellow';
-		return 'acc-red';
-	}
 </script>
 
 <!--
@@ -326,87 +308,6 @@
 				{/if}
 			</div>
 
-			<!-- Card State Breakdown -->
-			<div class="widget widget-wide">
-				<div class="widget-label">Card States</div>
-				{#if data.totalCards > 0}
-					<div class="state-bar">
-						{#if data.cardStates.new_ > 0}
-							<div
-								class="state-segment state-new"
-								style="width: {(data.cardStates.new_ / data.totalCards) * 100}%"
-								title="New: {data.cardStates.new_}"
-							></div>
-						{/if}
-						{#if data.cardStates.learning > 0}
-							<div
-								class="state-segment state-learning"
-								style="width: {(data.cardStates.learning / data.totalCards) * 100}%"
-								title="Learning: {data.cardStates.learning}"
-							></div>
-						{/if}
-						{#if data.cardStates.review > 0}
-							<div
-								class="state-segment state-review"
-								style="width: {(data.cardStates.review / data.totalCards) * 100}%"
-								title="Review: {data.cardStates.review}"
-							></div>
-						{/if}
-						{#if data.cardStates.relearning > 0}
-							<div
-								class="state-segment state-relearning"
-								style="width: {(data.cardStates.relearning / data.totalCards) * 100}%"
-								title="Relearning: {data.cardStates.relearning}"
-							></div>
-						{/if}
-					</div>
-					<div class="state-legend">
-						<span class="legend-total">Total {data.totalCards}</span>
-						<span class="legend-item"
-							><span class="legend-dot state-new"></span> New {data.cardStates.new_}</span
-						>
-						<span class="legend-item"
-							><span class="legend-dot state-learning"></span> Learning {data.cardStates
-								.learning}</span
-						>
-						<span class="legend-item"
-							><span class="legend-dot state-review"></span> Review {data.cardStates.review}</span
-						>
-						<span class="legend-item"
-							><span class="legend-dot state-relearning"></span> Relearning {data.cardStates
-								.relearning}</span
-						>
-					</div>
-				{:else}
-					<p class="widget-empty">No cards yet</p>
-				{/if}
-			</div>
-
-			<!-- Accuracy Trend -->
-			<div class="widget widget-wide">
-				<div class="widget-label">Accuracy Trend</div>
-				{#if data.recentSessions.length > 0}
-					<div class="trend-row">
-						{#each data.recentSessions as session (session.completedAt)}
-							<div
-								class="trend-block {accuracyClass(session.cardsReviewed, session.cardsCorrect)}"
-								title="{accuracy(
-									session.cardsReviewed,
-									session.cardsCorrect
-								)}% ({session.cardsCorrect}/{session.cardsReviewed})"
-							></div>
-						{/each}
-					</div>
-					<div class="trend-legend">
-						<span class="legend-item"><span class="legend-dot acc-green"></span> &gt;80%</span>
-						<span class="legend-item"><span class="legend-dot acc-yellow"></span> 60–80%</span>
-						<span class="legend-item"><span class="legend-dot acc-red"></span> &lt;60%</span>
-					</div>
-				{:else}
-					<p class="widget-empty">Complete a session to see trends</p>
-				{/if}
-			</div>
-
 			<!-- Gap Finder -->
 			{#if data.gaps.length > 0}
 				<div class="widget widget-wide">
@@ -524,22 +425,6 @@
 						Popularity based on Lichess games in the {data.gapRatingLabel} range.
 					</p>
 					<p>No gaps — repertoire fully covered</p>
-				</div>
-			{/if}
-
-			<!-- Trouble Spots -->
-			{#if data.troubleSpots.length > 0}
-				<div class="widget widget-wide">
-					<div class="widget-label">Trouble Spots</div>
-					<ul class="trouble-list">
-						{#each data.troubleSpots as spot (spot.fromFen + spot.san)}
-							<li class="trouble-item">
-								<span class="trouble-move">{spot.san}</span>
-								<span class="trouble-fen">{spot.fromFen.split(' ')[0].slice(0, 20)}…</span>
-								<span class="trouble-lapses">{spot.lapses} lapses</span>
-							</li>
-						{/each}
-					</ul>
 				</div>
 			{/if}
 		</div>
@@ -686,100 +571,6 @@
 		color: var(--color-text-secondary);
 	}
 
-	/* ── Card State Breakdown ─────────────────────────────────────────── */
-
-	.state-bar {
-		display: flex;
-		height: 20px;
-		border-radius: var(--radius-sm);
-		overflow: hidden;
-		margin-top: var(--space-2);
-	}
-
-	.state-segment {
-		min-width: 4px;
-		transition: width var(--dur-slow);
-	}
-
-	.state-new {
-		background: var(--color-accent);
-	}
-
-	.state-learning {
-		background: var(--color-accent-dim);
-	}
-
-	.state-review {
-		background: var(--color-success);
-	}
-
-	.state-relearning {
-		background: var(--color-danger);
-	}
-
-	.state-legend {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-3);
-		margin-top: var(--space-2);
-		font-size: 12px;
-		color: var(--color-text-secondary);
-	}
-
-	.legend-total {
-		font-weight: 600;
-		color: var(--color-text-primary);
-	}
-
-	/* ── Shared legend dots ───────────────────────────────────────────── */
-
-	.legend-item {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-	}
-
-	.legend-dot {
-		display: inline-block;
-		width: 8px;
-		height: 8px;
-		border-radius: 2px;
-	}
-
-	/* ── Accuracy Trend ───────────────────────────────────────────────── */
-
-	.trend-row {
-		display: flex;
-		gap: var(--space-1);
-		margin-top: var(--space-2);
-	}
-
-	.trend-block {
-		width: 28px;
-		height: 28px;
-		border-radius: 3px;
-	}
-
-	.acc-green {
-		background: var(--color-success);
-	}
-
-	.acc-yellow {
-		background: var(--color-accent-dim);
-	}
-
-	.acc-red {
-		background: var(--color-danger);
-	}
-
-	.trend-legend {
-		display: flex;
-		gap: var(--space-3);
-		margin-top: var(--space-2);
-		font-size: 12px;
-		color: var(--color-text-secondary);
-	}
-
 	/* ── Gap Finder ───────────────────────────────────────────────────── */
 
 	.gap-threshold {
@@ -901,47 +692,6 @@
 		margin: var(--space-1) 0 0;
 		color: var(--color-success);
 		font-size: 13px;
-	}
-
-	/* ── Trouble Spots ────────────────────────────────────────────────── */
-
-	.trouble-list {
-		list-style: none;
-		margin: var(--space-2) 0 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
-	.trouble-item {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-		padding: var(--space-2) var(--space-3);
-		background: var(--color-surface-alt);
-		border-radius: var(--radius-sm);
-		font-size: 13px;
-	}
-
-	.trouble-move {
-		color: var(--color-text-primary);
-		font-weight: 600;
-	}
-
-	.trouble-fen {
-		color: var(--color-text-muted);
-		font-size: 11px;
-		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.trouble-lapses {
-		color: var(--color-danger);
-		font-size: 12px;
-		white-space: nowrap;
 	}
 
 	/* ── Puzzle Goal ──────────────────────────────────────────────────── */

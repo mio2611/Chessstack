@@ -65,12 +65,12 @@ review screen.
 
 ### Dashboard & Analytics
 
-The dashboard shows your repertoire health at a glance: due cards, mastered
-positions, review streaks, and an overall health score.
+The dashboard shows what to do now: due cards per module, review streaks and
+the next review.
 
 The gap finder detects opponent moves your repertoire doesn't cover, weighted by
-how often they appear in master games. Trouble spots highlight positions you
-repeatedly get wrong. Accuracy trends chart your drill performance over time.
+how often they appear in master games. The stats page charts deck composition,
+workload, retention and lapses per opening.
 
 You can also set daily, weekly, or monthly puzzle goals.
 
