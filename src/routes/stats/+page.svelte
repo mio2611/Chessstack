@@ -80,10 +80,7 @@
 						</span>
 					</div>
 				</div>
-				<p class="widget-note">
-					Mature = interval of 21 days or more (Anki's convention). This differs from the
-					dashboard's "mastered" count, which only tracks FSRS state, not interval length.
-				</p>
+				<p class="widget-note">Mature = interval of 21 days or more (Anki's convention).</p>
 			</div>
 
 			<!-- Workload Forecast -->

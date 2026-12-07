@@ -9,11 +9,7 @@
 //   - Daily snapshots of total and struggling cards (card_snapshot)
 //
 // "Mature" follows the Anki convention: Review state and scheduledDays >= 21
-// (see isMature in $lib/stats-aggregation). This is deliberately different
-// from the dashboard's `masteredCount`, which counts state === Review (FSRS
-// "graduated") regardless of interval length — a card can be in the Review
-// state with an interval of only a few days. The two numbers are not meant
-// to match.
+// (see isMature in $lib/stats-aggregation).
 
 import type { PageServerLoad } from './$types';
 import { db } from '#lib/db/index.js';
@@ -136,8 +132,7 @@ export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
 	const cardSnapshots = await loadCardSnapshots(userId, activeRepertoireId);
 
 	// ── Deck Composition (New / Young+Learning / Mature) ──────────────────
-	// Mature = graduated (state Review) AND interval >= 21 days, matching
-	// Anki's definition rather than the dashboard's looser "state === Review".
+	// Mature = graduated (state Review) AND interval >= 21 days (Anki's definition).
 	let newCount = 0;
 	let matureCount = 0;
 	for (const c of scopedCards) {
