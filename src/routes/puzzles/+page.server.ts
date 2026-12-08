@@ -4,7 +4,8 @@
 // 2. Fetches the active repertoire's moves
 // 3. Looks up ECO names for positions in the repertoire
 // 4. Finds distinct opening families that have matching puzzles
-// 5. Returns filter metadata so the client can request puzzles
+// 5. Returns filter metadata so the client can request puzzles, plus the
+//    user's puzzle rating (used by the automatic difficulty mode)
 
 import type { PageServerLoad } from './$types';
 import { redirect } from '@sveltejs/kit';
@@ -13,6 +14,7 @@ import { userMove, ecoOpening, puzzle } from '#lib/db/schema.js';
 import { eq, and, inArray, sql, count } from 'drizzle-orm';
 import { normalizeOpening, removeParentNames, getDeepestEcoNames } from '#lib/puzzleMatching.js';
 import { fenKey, STARTING_FEN } from '#lib/fen.js';
+import { getPuzzleRating } from '#lib/server/puzzle-rating.js';
 
 export const load: PageServerLoad = async ({ locals, parent }) => {
 	const { activeRepertoireId, repertoires } = await parent();
@@ -20,6 +22,8 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 	if (!locals.user) {
 		redirect(302, '/login');
 	}
+
+	const puzzleRating = await getPuzzleRating(locals.user.id);
 
 	// Check if any puzzles have been imported at all
 	const [puzzleCount] = await db.select({ count: count() }).from(puzzle);
@@ -31,7 +35,8 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
 			availableThemes: [] as string[],
-			repertoireColor: null as string | null
+			repertoireColor: null as string | null,
+			puzzleRating
 		};
 	}
 
@@ -41,7 +46,8 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
 			availableThemes: [] as string[],
-			repertoireColor: null as string | null
+			repertoireColor: null as string | null,
+			puzzleRating
 		};
 	}
 
@@ -52,7 +58,8 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
 			availableThemes: [] as string[],
-			repertoireColor: null as string | null
+			repertoireColor: null as string | null,
+			puzzleRating
 		};
 	}
 
@@ -71,7 +78,8 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
 			availableThemes: [] as string[],
-			repertoireColor: activeRep.color
+			repertoireColor: activeRep.color,
+			puzzleRating
 		};
 	}
 
@@ -103,7 +111,8 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
 			availableThemes: [] as string[],
-			repertoireColor: activeRep.color
+			repertoireColor: activeRep.color,
+			puzzleRating
 		};
 	}
 
@@ -158,7 +167,8 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
 			availableThemes: [] as string[],
-			repertoireColor: activeRep.color
+			repertoireColor: activeRep.color,
+			puzzleRating
 		};
 	}
 
@@ -214,6 +224,7 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 		openingFamilies,
 		totalMatchingPuzzles: matchCount.count,
 		availableThemes,
-		repertoireColor: activeRep.color
+		repertoireColor: activeRep.color,
+		puzzleRating
 	};
 };

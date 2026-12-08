@@ -64,6 +64,8 @@
 		gameUrl: string | null;
 		openingTags: string;
 		openingFamily: string;
+		// Only present in auto mode: the rating window the server used (null = no rating filter).
+		ratingWindow?: { min: number; max: number } | null;
 	}
 
 	let { data }: { data: PageData } = $props();
@@ -85,9 +87,19 @@
 
 	// Filters
 	let selectedFamilies = $state<string[]>([]);
+	// Difficulty: 'auto' follows the user's puzzle rating (server side), 'manual' uses the fields below.
+	let ratingMode = $state<'auto' | 'manual'>('auto');
 	let minRating = $state('');
 	let maxRating = $state('');
 	let selectedThemes = $state<string[]>([]);
+
+	// Puzzle rating: the value from the page load until an attempt returns a newer one.
+	let ratingOverride = $state<number | null>(null);
+	let puzzleRating = $derived(ratingOverride ?? data.puzzleRating);
+	let lastRatingDelta = $state<number | null>(null);
+
+	// A solve with a hint counts as a failure for the rating. Reset for each new puzzle.
+	let hintUsed = $state(false);
 
 	// Hide tags toggle — session-only, not persisted
 	let hideThemes = $state(false);
@@ -163,6 +175,7 @@
 	async function fetchNextPuzzle() {
 		phase = 'loading';
 		hintShapes = [];
+		hintUsed = false;
 		currentPuzzle = null;
 
 		// Build query params
@@ -176,8 +189,12 @@
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- not reactive, used only in this function
 		const params = new URLSearchParams();
 		params.set('families', families.join(','));
-		if (minRating) params.set('minRating', minRating);
-		if (maxRating) params.set('maxRating', maxRating);
+		if (ratingMode === 'auto') {
+			params.set('auto', '1');
+		} else {
+			if (minRating) params.set('minRating', minRating);
+			if (maxRating) params.set('maxRating', maxRating);
+		}
 		if (selectedThemes.length > 0) params.set('themes', selectedThemes.join(','));
 		if (myColorOnly && data.repertoireColor) params.set('color', data.repertoireColor);
 
@@ -386,15 +403,21 @@
 		const timeMs = Date.now() - startTime;
 
 		try {
-			await fetch('/api/puzzles/attempt', {
+			const res = await fetch('/api/puzzles/attempt', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					puzzleId: currentPuzzle.puzzleId,
 					solved,
-					timeMs
+					timeMs,
+					hintUsed
 				})
 			});
+			if (res.ok) {
+				const result: { rating: number; delta: number | null } = await res.json();
+				ratingOverride = result.rating;
+				lastRatingDelta = result.delta;
+			}
 		} catch {
 			// Non-critical — the puzzle still works even if recording fails
 		}
@@ -409,6 +432,7 @@
 		const from = uci.slice(0, 2) as Key;
 
 		// Highlight the source square of the correct move
+		hintUsed = true;
 		hintShapes = [{ orig: from, brush: 'green' }];
 	}
 
@@ -623,24 +647,64 @@
 				</div>
 
 				<div class="filter-group">
-					<label class="filter-label" for="min-rating">Rating Range</label>
-					<div class="rating-inputs">
-						<input
-							id="min-rating"
-							type="number"
-							class="filter-input"
-							placeholder="Min"
-							bind:value={minRating}
-						/>
-						<span class="rating-sep">–</span>
-						<input
-							id="max-rating"
-							type="number"
-							class="filter-input"
-							placeholder="Max"
-							bind:value={maxRating}
-						/>
+					<span class="filter-label">Difficulty</span>
+					<div class="mode-toggle" role="group" aria-label="Difficulty mode">
+						<button
+							type="button"
+							class="mode-btn"
+							class:active={ratingMode === 'auto'}
+							aria-pressed={ratingMode === 'auto'}
+							onclick={() => (ratingMode = 'auto')}
+						>
+							Auto
+						</button>
+						<button
+							type="button"
+							class="mode-btn"
+							class:active={ratingMode === 'manual'}
+							aria-pressed={ratingMode === 'manual'}
+							onclick={() => (ratingMode = 'manual')}
+						>
+							Manual
+						</button>
 					</div>
+					{#if ratingMode === 'auto'}
+						<span class="filter-hint">
+							Your puzzle rating: <strong>{puzzleRating}</strong>
+							{#if lastRatingDelta !== null}
+								({lastRatingDelta >= 0 ? '+' : ''}{lastRatingDelta})
+							{/if}
+						</span>
+						{#if currentPuzzle?.ratingWindow}
+							<span class="filter-hint">
+								Current range: {currentPuzzle.ratingWindow.min}–{currentPuzzle.ratingWindow.max}
+							</span>
+						{:else if currentPuzzle?.ratingWindow === null}
+							<span class="filter-hint">Too few puzzles near your rating: no range applied.</span>
+						{/if}
+					{:else}
+						<label class="filter-label" for="min-rating">Rating Range</label>
+						<div class="rating-inputs">
+							<input
+								id="min-rating"
+								type="number"
+								class="filter-input"
+								placeholder="Min"
+								bind:value={minRating}
+							/>
+							<span class="rating-sep">–</span>
+							<input
+								id="max-rating"
+								type="number"
+								class="filter-input"
+								placeholder="Max"
+								bind:value={maxRating}
+							/>
+						</div>
+						<span class="filter-hint">
+							Your puzzle rating: <strong>{puzzleRating}</strong>. Empty = no limit.
+						</span>
+					{/if}
 				</div>
 
 				{#if data.availableThemes.length > 0}
@@ -1079,6 +1143,28 @@
 
 	.rating-sep {
 		color: var(--color-text-muted);
+	}
+
+	.mode-toggle {
+		display: flex;
+		gap: var(--space-1);
+	}
+
+	.mode-btn {
+		flex: 1;
+		background: var(--color-surface-alt);
+		color: var(--color-text-secondary);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-sm);
+		padding: var(--space-1) var(--space-2);
+		font-family: var(--font-body);
+		font-size: 0.82rem;
+		cursor: pointer;
+	}
+
+	.mode-btn.active {
+		border-color: var(--color-accent);
+		color: var(--color-text-primary);
 	}
 
 	/* ── Color filter ────────────────────────────────────────────────────────── */
