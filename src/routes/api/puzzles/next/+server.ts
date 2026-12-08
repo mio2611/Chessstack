@@ -6,15 +6,25 @@
 //   minRating — minimum puzzle rating (optional)
 //   maxRating — maximum puzzle rating (optional)
 //   themes    — comma-separated theme filter (optional, any match)
+//   auto      — "1" to pick the difficulty automatically from the user's
+//               puzzle rating (minRating / maxRating are then ignored)
 //
 // Prefers puzzles the user hasn't attempted yet. If all matching puzzles
 // have been attempted, returns a previously-attempted one.
+//
+// In auto mode the puzzle is picked within a window around the user's rating
+// (see RATING_WINDOWS). The window widens when the pool is too small, and the
+// response carries the window actually used as `ratingWindow` (null when the
+// rating filter had to be dropped).
 
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import type { SQL } from 'drizzle-orm';
 import { db } from '#lib/db/index.js';
 import { puzzle, puzzleAttempt } from '#lib/db/schema.js';
 import { eq, and, sql, gte, lte, notInArray } from 'drizzle-orm';
+import { RATING_WINDOWS } from '#lib/puzzleRating.js';
+import { getPuzzleRating } from '#lib/server/puzzle-rating.js';
 
 export const GET: RequestHandler = async ({ url, locals }) => {
 	if (!locals.user) throw error(401, 'Not authenticated');
@@ -35,6 +45,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	const maxRating = url.searchParams.get('maxRating');
 	const themesParam = url.searchParams.get('themes');
 	const colorParam = url.searchParams.get('color'); // 'WHITE' or 'BLACK'
+	const auto = url.searchParams.get('auto') === '1';
 
 	// Build the WHERE conditions
 	// Prefix-match: each family becomes a LIKE 'family%' clause.
@@ -48,11 +59,11 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 		)}])`
 	];
 
-	if (minRating) {
+	if (!auto && minRating) {
 		const min = parseInt(minRating);
 		if (!isNaN(min)) conditions.push(gte(puzzle.rating, min));
 	}
-	if (maxRating) {
+	if (!auto && maxRating) {
 		const max = parseInt(maxRating);
 		if (!isNaN(max)) conditions.push(lte(puzzle.rating, max));
 	}
@@ -83,24 +94,48 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 		.from(puzzleAttempt)
 		.where(eq(puzzleAttempt.userId, userId));
 
-	// Try to find an unattempted puzzle first
-	const unattemptedConditions = [...conditions, notInArray(puzzle.puzzleId, attemptedSubquery)];
-	let [result] = await db
-		.select()
-		.from(puzzle)
-		.where(and(...unattemptedConditions))
-		.orderBy(sql`RANDOM()`)
-		.limit(1);
-
-	// If no unattempted puzzle found, fall back to any matching puzzle
-	if (!result) {
-		[result] = await db
+	// One random puzzle matching `extra` on top of the base filters; restricted
+	// to puzzles the user has not attempted when `unattemptedOnly` is set.
+	const pick = async (extra: SQL[], unattemptedOnly: boolean) => {
+		const where = unattemptedOnly
+			? [...conditions, ...extra, notInArray(puzzle.puzzleId, attemptedSubquery)]
+			: [...conditions, ...extra];
+		const [row] = await db
 			.select()
 			.from(puzzle)
-			.where(and(...conditions))
+			.where(and(...where))
 			.orderBy(sql`RANDOM()`)
 			.limit(1);
+		return row;
+	};
+
+	if (auto) {
+		// Automatic difficulty: stay close to the user's rating. Order of
+		// preference: a new puzzle in the narrowest window that has one, then a
+		// repeat in the narrowest window that has one, then (only if the pool
+		// has nothing within the widest window) no rating filter at all.
+		const rating = await getPuzzleRating(userId);
+		const windows = RATING_WINDOWS.map((w) => ({
+			min: rating - w,
+			max: rating + w,
+			extra: [gte(puzzle.rating, rating - w), lte(puzzle.rating, rating + w)]
+		}));
+
+		for (const unattemptedOnly of [true, false]) {
+			for (const w of windows) {
+				const row = await pick(w.extra, unattemptedOnly);
+				if (row) return json({ ...row, ratingWindow: { min: w.min, max: w.max } });
+			}
+		}
+		for (const unattemptedOnly of [true, false]) {
+			const row = await pick([], unattemptedOnly);
+			if (row) return json({ ...row, ratingWindow: null });
+		}
+		return json(null);
 	}
+
+	// Manual mode: try to find an unattempted puzzle first, then any matching one.
+	const result = (await pick([], true)) ?? (await pick([], false));
 
 	if (!result) {
 		return json(null);
