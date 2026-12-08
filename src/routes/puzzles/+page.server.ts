@@ -5,7 +5,8 @@
 // 3. Looks up ECO names for positions in the repertoire
 // 4. Finds distinct opening families that have matching puzzles
 // 5. Returns filter metadata so the client can request puzzles, plus the
-//    user's puzzle rating (used by the automatic difficulty mode)
+//    user's puzzle rating (used by the automatic difficulty mode) and the
+//    total number of puzzles in the database
 
 import type { PageServerLoad } from './$types';
 import { redirect } from '@sveltejs/kit';
@@ -15,6 +16,31 @@ import { eq, and, inArray, sql, count } from 'drizzle-orm';
 import { normalizeOpening, removeParentNames, getDeepestEcoNames } from '#lib/puzzleMatching.js';
 import { fenKey, STARTING_FEN } from '#lib/fen.js';
 import { getPuzzleRating } from '#lib/server/puzzle-rating.js';
+
+// Distinct theme tags over the whole puzzle table. The table only changes at
+// import time, so the result is computed once per process and cached; a failed
+// query is not cached.
+let allThemesPromise: Promise<string[]> | null = null;
+
+function getAllThemes(): Promise<string[]> {
+	if (!allThemesPromise) {
+		allThemesPromise = db
+			.execute(
+				sql`SELECT DISTINCT unnest(string_to_array(themes, ' ')) AS theme
+					FROM puzzle
+					WHERE themes IS NOT NULL
+					ORDER BY theme`
+			)
+			.then((rows) =>
+				(rows as unknown as { theme: string }[]).map((r) => r.theme).filter((t) => t.length > 0)
+			)
+			.catch((err) => {
+				allThemesPromise = null;
+				throw err;
+			});
+	}
+	return allThemesPromise;
+}
 
 export const load: PageServerLoad = async ({ locals, parent }) => {
 	const { activeRepertoireId, repertoires } = await parent();
@@ -27,25 +53,32 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 
 	// Check if any puzzles have been imported at all
 	const [puzzleCount] = await db.select({ count: count() }).from(puzzle);
-	const hasImportedPuzzles = puzzleCount.count > 0;
+	const totalPuzzles = puzzleCount.count;
+	const hasImportedPuzzles = totalPuzzles > 0;
 
 	if (!hasImportedPuzzles) {
 		return {
 			hasImportedPuzzles: false,
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
+			totalPuzzles,
 			availableThemes: [] as string[],
+			allThemes: [] as string[],
 			repertoireColor: null as string | null,
 			puzzleRating
 		};
 	}
+
+	const allThemes = await getAllThemes();
 
 	if (!activeRepertoireId) {
 		return {
 			hasImportedPuzzles: true,
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
+			totalPuzzles,
 			availableThemes: [] as string[],
+			allThemes,
 			repertoireColor: null as string | null,
 			puzzleRating
 		};
@@ -57,7 +90,9 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			hasImportedPuzzles: true,
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
+			totalPuzzles,
 			availableThemes: [] as string[],
+			allThemes,
 			repertoireColor: null as string | null,
 			puzzleRating
 		};
@@ -77,7 +112,9 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			hasImportedPuzzles: true,
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
+			totalPuzzles,
 			availableThemes: [] as string[],
+			allThemes,
 			repertoireColor: activeRep.color,
 			puzzleRating
 		};
@@ -110,7 +147,9 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			hasImportedPuzzles: true,
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
+			totalPuzzles,
 			availableThemes: [] as string[],
+			allThemes,
 			repertoireColor: activeRep.color,
 			puzzleRating
 		};
@@ -166,7 +205,9 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			hasImportedPuzzles: true,
 			openingFamilies: [] as string[],
 			totalMatchingPuzzles: 0,
+			totalPuzzles,
 			availableThemes: [] as string[],
+			allThemes,
 			repertoireColor: activeRep.color,
 			puzzleRating
 		};
@@ -223,7 +264,9 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 		hasImportedPuzzles: true,
 		openingFamilies,
 		totalMatchingPuzzles: matchCount.count,
+		totalPuzzles,
 		availableThemes,
+		allThemes,
 		repertoireColor: activeRep.color,
 		puzzleRating
 	};

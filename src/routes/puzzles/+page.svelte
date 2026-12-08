@@ -107,6 +107,23 @@
 	// Color filter — only show puzzles where user plays the repertoire's side
 	let myColorOnly = $state(false);
 
+	// Repertoire filter — restrict puzzles to the openings of the active repertoire.
+	// Session-only, off by default (like myColorOnly).
+	let repertoireOnly = $state(false);
+
+	// Themes offered in the filter: those of the repertoire puzzles when the
+	// repertoire filter is on, otherwise every theme of the database.
+	const themeOptions = $derived(repertoireOnly ? data.availableThemes : data.allThemes);
+
+	// Drop selected themes that are no longer offered (e.g. after ticking the
+	// repertoire filter), so they are neither hidden nor sent to the API.
+	$effect(() => {
+		const offered = themeOptions;
+		if (selectedThemes.some((t) => !offered.includes(t))) {
+			selectedThemes = selectedThemes.filter((t) => offered.includes(t));
+		}
+	});
+
 	// Session stats
 	let puzzlesSolved = $state(0);
 	let puzzlesFailed = $state(0);
@@ -178,17 +195,20 @@
 		hintUsed = false;
 		currentPuzzle = null;
 
-		// Build query params
-		const families = selectedFamilies.length > 0 ? selectedFamilies : data.openingFamilies;
+		// Opening filter: an explicit selection always applies; otherwise the
+		// repertoire openings apply only when the checkbox is ticked; otherwise
+		// no opening filter at all (every puzzle is eligible).
+		const families =
+			selectedFamilies.length > 0 ? selectedFamilies : repertoireOnly ? data.openingFamilies : [];
 
-		if (families.length === 0) {
+		if (repertoireOnly && families.length === 0) {
 			phase = 'idle';
 			return;
 		}
 
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- not reactive, used only in this function
 		const params = new URLSearchParams();
-		params.set('families', families.join(','));
+		if (families.length > 0) params.set('families', families.join(','));
 		if (ratingMode === 'auto') {
 			params.set('auto', '1');
 		} else {
@@ -482,15 +502,6 @@
 			minute.
 		</p>
 	</div>
-{:else if data.openingFamilies.length === 0}
-	<div class="empty-state">
-		<h2>No Matching Puzzles</h2>
-		<p>
-			No puzzles match the openings in your current repertoire. Build your repertoire in <a
-				href="/build">Build Mode</a
-			> to unlock matching puzzles.
-		</p>
-	</div>
 {:else}
 	<!-- ── Main puzzle layout ──────────────────────────────────────────────── -->
 	<div class="page">
@@ -637,13 +648,32 @@
 				{/if}
 
 				<div class="filter-group">
+					<label class="color-filter-label">
+						<input
+							type="checkbox"
+							bind:checked={repertoireOnly}
+							disabled={data.openingFamilies.length === 0}
+						/>
+						<span>Only my repertoire openings ({data.totalMatchingPuzzles.toLocaleString()})</span>
+					</label>
+					{#if data.openingFamilies.length === 0}
+						<span class="filter-hint"
+							>No repertoire openings match any puzzle. Build your repertoire in
+							<a href="/build">Build Mode</a>.</span
+						>
+					{/if}
+				</div>
+
+				<div class="filter-group">
 					<label class="filter-label" for="opening-filter">Opening</label>
 					<select id="opening-filter" class="filter-select" bind:value={selectedFamilies} multiple>
 						{#each data.openingFamilies as family (family)}
 							<option value={family}>{formatFamily(family)}</option>
 						{/each}
 					</select>
-					<span class="filter-hint">Hold Ctrl/Cmd to select multiple. Empty = all.</span>
+					<span class="filter-hint"
+						>Hold Ctrl/Cmd to select multiple. Empty = all (or your repertoire if ticked above).</span
+					>
 				</div>
 
 				<div class="filter-group">
@@ -707,11 +737,11 @@
 					{/if}
 				</div>
 
-				{#if data.availableThemes.length > 0}
+				{#if themeOptions.length > 0}
 					<div class="filter-group">
 						<span class="filter-label">Themes</span>
 						<div class="theme-checkboxes">
-							{#each data.availableThemes as theme (theme)}
+							{#each themeOptions as theme (theme)}
 								<label class="theme-checkbox-label">
 									<input
 										type="checkbox"
@@ -737,7 +767,7 @@
 
 			<!-- Match info -->
 			<div class="match-info">
-				{data.totalMatchingPuzzles.toLocaleString()} puzzles match your repertoire
+				{data.totalPuzzles.toLocaleString()} puzzles in the database
 			</div>
 		</div>
 	</div>
@@ -1235,7 +1265,7 @@
 		line-height: 1.6;
 	}
 
-	.empty-state a {
+	.filter-hint a {
 		color: var(--color-accent);
 	}
 
