@@ -1,8 +1,9 @@
 // GET /api/puzzles/next
 //
-// Returns one random puzzle matching the user's repertoire openings.
+// Returns one random puzzle.
 // Accepts query parameters for filtering:
 //   families  — comma-separated list of normalized opening families
+//               (optional: when omitted, puzzles of any opening are eligible)
 //   minRating — minimum puzzle rating (optional)
 //   maxRating — maximum puzzle rating (optional)
 //   themes    — comma-separated theme filter (optional, any match)
@@ -33,12 +34,12 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 
 	// Parse filter parameters
 	const familiesParam = url.searchParams.get('families');
-	if (!familiesParam) {
-		throw error(400, 'families parameter is required');
-	}
-	const families = familiesParam.split(',').filter((f) => f.length > 0);
-	if (families.length === 0) {
-		throw error(400, 'At least one opening family is required');
+	let families: string[] = [];
+	if (familiesParam !== null) {
+		families = familiesParam.split(',').filter((f) => f.length > 0);
+		if (families.length === 0) {
+			throw error(400, 'families must contain at least one opening family when provided');
+		}
 	}
 
 	const minRating = url.searchParams.get('minRating');
@@ -48,16 +49,20 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	const auto = url.searchParams.get('auto') === '1';
 
 	// Build the WHERE conditions
-	// Prefix-match: each family becomes a LIKE 'family%' clause.
-	// Escape the backslash (LIKE escape character) and the wildcards (% and _)
-	// in user input before appending %.
-	const likePatterns = families.map((f) => `${f.replace(/[\\%_]/g, '\\$&')}%`);
-	const conditions = [
-		sql`${puzzle.openingFamily} LIKE ANY(ARRAY[${sql.join(
-			likePatterns.map((p) => sql`${p}`),
-			sql`, `
-		)}])`
-	];
+	const conditions: SQL[] = [];
+
+	// Opening filter (only when families were given): prefix-match, each family
+	// becomes a LIKE 'family%' clause. Escape the backslash (LIKE escape
+	// character) and the wildcards (% and _) in user input before appending %.
+	if (families.length > 0) {
+		const likePatterns = families.map((f) => `${f.replace(/[\\%_]/g, '\\$&')}%`);
+		conditions.push(
+			sql`${puzzle.openingFamily} LIKE ANY(ARRAY[${sql.join(
+				likePatterns.map((p) => sql`${p}`),
+				sql`, `
+			)}])`
+		);
+	}
 
 	if (!auto && minRating) {
 		const min = parseInt(minRating);
