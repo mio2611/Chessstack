@@ -552,6 +552,18 @@ export const puzzleAttempt = pgTable(
 	})
 );
 
+// A user's global puzzle rating (Elo-style), used to adapt the difficulty of the
+// puzzles page automatically. One row per user, created on the first rated
+// attempt. A user without a row is treated as 1500 with 0 rated attempts.
+export const puzzleRating = pgTable('puzzle_rating', {
+	userId: integer('user_id')
+		.primaryKey()
+		.references(() => user.id, { onDelete: 'cascade' }),
+	rating: integer('rating').notNull().default(1500),
+	ratedAttempts: integer('rated_attempts').notNull().default(0), // drives the K-factor
+	updatedAt: timestamp('updated_at').notNull()
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // OPENING TRAINER TABLES
 // Practice openings against a computer that plays moves weighted by real game
