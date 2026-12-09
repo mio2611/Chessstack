@@ -212,6 +212,20 @@
 	// trigger re-renders when set/cleared.
 	let autoPlayTimer: ReturnType<typeof setTimeout> | undefined;
 
+	// Line mode: handle of the pending "continue the line" timer (400ms after a
+	// correct move, or after the correction delay following a wrong move). Kept
+	// so it can be cancelled when the board is reset, and so that two of them
+	// can never be pending at once.
+	let lineContinueTimer: ReturnType<typeof setTimeout> | undefined;
+
+	// Line mode: delay between a wrong move and the automatic correction.
+	const LINE_REVEAL_DELAY_MS = 800;
+
+	// Line mode: true between the user's move being handled (correct or wrong)
+	// and the line continuing. The board stays locked during that window, so a
+	// second move cannot be played while the first one is still being resolved.
+	let lineLocked = $state(false);
+
 	// Whether sound effects are enabled. Initialised from server settings,
 	// can be toggled in-session via the mute button (persisted to the DB).
 	let soundEnabled = $state(true);
@@ -333,6 +347,7 @@
 		return () => {
 			stopAutoPlay();
 			stopTempoTimer();
+			clearLineContinueTimer();
 		};
 	});
 
@@ -733,6 +748,8 @@
 	function resetBoard(): void {
 		stopAutoPlay();
 		stopTempoTimer();
+		clearLineContinueTimer();
+		lineLocked = false;
 		navHistory = [];
 		currentFen = STARTING_FEN;
 		lastMove = undefined;
@@ -750,6 +767,23 @@
 			clearTimeout(autoPlayTimer);
 			autoPlayTimer = undefined;
 		}
+	}
+
+	// Cancel the pending line-mode continuation, if any.
+	function clearLineContinueTimer(): void {
+		if (lineContinueTimer !== undefined) {
+			clearTimeout(lineContinueTimer);
+			lineContinueTimer = undefined;
+		}
+	}
+
+	// Schedule the line-mode continuation, replacing any pending one.
+	function scheduleLineContinue(action: () => void, delayMs: number): void {
+		clearLineContinueTimer();
+		lineContinueTimer = setTimeout(() => {
+			lineContinueTimer = undefined;
+			action();
+		}, delayMs);
 	}
 
 	// ── Card loading and auto-play ─────────────────────────────────────────────
@@ -849,6 +883,7 @@
 
 		// Line mode: check against the current line step.
 		if (drillType === 'line') {
+			if (lineLocked) return;
 			const step = currentLine[lineStepIdx];
 			if (!step) return;
 
@@ -1149,6 +1184,9 @@
 	// Auto-play opponent (and lead-in) moves at the start of a line, or after
 	// the user plays a correct move, until the next user-move step or end of line.
 	function lineAutoPlayFromStart(): void {
+		// Never let two auto-play loops run side by side.
+		stopAutoPlay();
+
 		let fen = currentFen;
 		let history = [...navHistory];
 		let idx = lineStepIdx;
@@ -1226,6 +1264,7 @@
 		// Advance past the just-played user step.
 		lineStepIdx++;
 		phase = 'playing';
+		lineLocked = false;
 		lineAutoPlayFromStart();
 	}
 
@@ -1239,6 +1278,7 @@
 	): void {
 		const step = currentLine[lineStepIdx];
 
+		lineLocked = true;
 		navHistory = [...navHistory, { fromFen: currentFen, toFen: newFen, san, from, to }];
 		currentFen = newFen;
 		lastMove = [from, to];
@@ -1260,13 +1300,14 @@
 		}
 
 		// Short pause then continue the line.
-		setTimeout(() => continueLineAfterUserMove(), 400);
+		scheduleLineContinue(continueLineAfterUserMove, 400);
 	}
 
 	// Handle an incorrect move in line mode: flash red, show correct, auto-correct, continue.
 	function handleLineMoveIncorrect(): void {
 		const step = currentLine[lineStepIdx];
 
+		lineLocked = true;
 		boardKey++; // snap board back
 		flashColor = 'red';
 		playIncorrect();
@@ -1275,8 +1316,8 @@
 
 		autoGradeStep(step, 1); // Rating.Again
 
-		// After 1.5s, auto-correct the board and continue.
-		setTimeout(() => {
+		// After a short delay, auto-correct the board and continue.
+		scheduleLineContinue(() => {
 			revealedSan = null;
 
 			// Play the correct move on the board.
@@ -1303,7 +1344,7 @@
 			}
 
 			continueLineAfterUserMove();
-		}, 1500);
+		}, LINE_REVEAL_DELAY_MS);
 	}
 
 	// Advance to the next line after the interstitial.
@@ -1431,7 +1472,7 @@
 						fen={currentFen}
 						{orientation}
 						boardTheme={data.settings?.boardTheme ?? 'blue'}
-						interactive={phase === 'waiting'}
+						interactive={phase === 'waiting' && !lineLocked}
 						lastMove={blindfoldEnabled ? undefined : lastMove}
 						autoShapes={boardShapes}
 						onMove={handleMove}
