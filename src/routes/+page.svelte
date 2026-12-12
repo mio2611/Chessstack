@@ -2,6 +2,7 @@
 	import type { PageData } from './$types';
 	import OnboardingWelcome from '#lib/components/OnboardingWelcome.svelte';
 	import OpeningName from '#lib/components/OpeningName.svelte';
+	import GapAnchorFilter from '#lib/components/GapAnchorFilter.svelte';
 	import { formatLine } from '#lib/gaps.js';
 	import { resolve } from '$app/paths';
 	import { invalidateAll } from '$app/navigation';
@@ -309,33 +310,44 @@
 			</div>
 
 			<!-- Gap Finder -->
-			{#if data.gaps.length > 0}
-				<div class="widget widget-wide">
-					<div class="widget-label">
+			<div class="widget widget-wide" class:gap-covered={data.gaps.length === 0 && !data.gapAnchor}>
+				<div class="widget-label">
+					{#if data.gaps.length > 0}
 						<span class="gap-badge">{displayedGaps.length}</span>
 						Gap{displayedGaps.length === 1 ? '' : 's'} Found
-						<select class="gap-threshold" value={gapMinGames} onchange={updateGapThreshold}>
-							<option value={100000}>100,000+ games</option>
-							<option value={10000}>10,000+ games</option>
-							<option value={1000}>1,000+ games</option>
-							<option value={100}>100+ games</option>
-							<option value={10}>10+ games</option>
-						</select>
-						<select
-							class="gap-threshold"
-							value={gapMinPopularityPct}
-							onchange={updateGapMinPopularity}
-						>
-							<option value={20}>20%+ popularity</option>
-							<option value={10}>10%+ popularity</option>
-							<option value={5}>5%+ popularity</option>
-							<option value={2}>2%+ popularity</option>
-							<option value={1}>1%+ popularity</option>
-						</select>
-					</div>
-					<p class="gap-rating-note">
-						Popularity based on Lichess games in the {data.gapRatingLabel} range.
+					{:else}
+						Gap Finder
+					{/if}
+					<select class="gap-threshold" value={gapMinGames} onchange={updateGapThreshold}>
+						<option value={100000}>100,000+ games</option>
+						<option value={10000}>10,000+ games</option>
+						<option value={1000}>1,000+ games</option>
+						<option value={100}>100+ games</option>
+						<option value={10}>10+ games</option>
+					</select>
+					<select
+						class="gap-threshold"
+						value={gapMinPopularityPct}
+						onchange={updateGapMinPopularity}
+					>
+						<option value={20}>20%+ popularity</option>
+						<option value={10}>10%+ popularity</option>
+						<option value={5}>5%+ popularity</option>
+						<option value={2}>2%+ popularity</option>
+						<option value={1}>1%+ popularity</option>
+					</select>
+				</div>
+				<GapAnchorFilter anchor={data.gapAnchor} />
+				<p class="gap-rating-note">
+					Popularity based on Lichess games in the {data.gapRatingLabel} range.
+				</p>
+				{#if data.gapAnchor?.status === 'error'}
+					<!-- The message is shown by the filter itself. -->
+				{:else if data.gapAnchor?.status === 'ok' && !data.gapAnchor.present}
+					<p class="widget-empty">
+						This position is not in your repertoire yet, so there is nothing to check below it.
 					</p>
+				{:else if data.gaps.length > 0}
 					<div class="gap-section-tabs">
 						<button
 							class="gap-section-tab"
@@ -397,36 +409,12 @@
 							{/each}
 						</ul>
 					{/if}
-				</div>
-			{:else}
-				<div class="widget widget-wide gap-covered">
-					<div class="widget-label">
-						Gap Finder
-						<select class="gap-threshold" value={gapMinGames} onchange={updateGapThreshold}>
-							<option value={100000}>100,000+ games</option>
-							<option value={10000}>10,000+ games</option>
-							<option value={1000}>1,000+ games</option>
-							<option value={100}>100+ games</option>
-							<option value={10}>10+ games</option>
-						</select>
-						<select
-							class="gap-threshold"
-							value={gapMinPopularityPct}
-							onchange={updateGapMinPopularity}
-						>
-							<option value={20}>20%+ popularity</option>
-							<option value={10}>10%+ popularity</option>
-							<option value={5}>5%+ popularity</option>
-							<option value={2}>2%+ popularity</option>
-							<option value={1}>1%+ popularity</option>
-						</select>
-					</div>
-					<p class="gap-rating-note">
-						Popularity based on Lichess games in the {data.gapRatingLabel} range.
-					</p>
+				{:else if data.gapAnchor}
+					<p class="widget-empty">No gaps below this position</p>
+				{:else}
 					<p>No gaps — repertoire fully covered</p>
-				</div>
-			{/if}
+				{/if}
+			</div>
 		</div>
 	</div>
 {/if}
