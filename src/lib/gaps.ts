@@ -28,6 +28,20 @@ export interface Gap {
 	popularityPct?: number; // % of games at this position where this move was played
 }
 
+/**
+ * State of the dashboard "below this position" filter, resolved server-side
+ * from the ?from= URL parameter (see gapAnchor.ts).
+ */
+export type GapAnchorInfo =
+	| { status: 'error'; message: string }
+	| {
+			status: 'ok';
+			fen: string; // 4-field normalized FEN of the anchor position
+			line: string | null; // comma-separated SAN when the anchor was typed as moves
+			name: string | null; // ECO label when the position is named
+			present: boolean; // false when the position is not in the repertoire graph
+	  };
+
 /** Minimal move shape — works with userMove and the aggregated lichessMoves rows. */
 interface MoveRow {
 	fromFen: string;
@@ -46,6 +60,9 @@ interface MoveRow {
  * @param color      Which side the user plays ("WHITE" or "BLACK")
  * @param startFens  Optional start FENs — only positions reachable from these
  *                   are checked for gaps. Defaults to [STARTING_FEN].
+ * @param anchorScope Optional set of fenKeys (see descendantKeys) — when given,
+ *                   only opponent-turn positions inside it are checked, which
+ *                   restricts the result to gaps at or below an anchor position.
  * @returns          Sorted array of Gap objects (highest gamesPlayed first).
  *                   Note: this docstring previously said "shallowest first",
  *                   which was already stale before this change — the sort
@@ -55,7 +72,8 @@ export function computeGaps(
 	moves: MoveRow[],
 	bookMoves: MoveRow[],
 	color: 'WHITE' | 'BLACK',
-	startFens?: string[]
+	startFens?: string[],
+	anchorScope?: Set<string>
 ): Gap[] {
 	// Deliberately no `moves.length === 0` early return: for an empty BLACK
 	// repertoire, the very starting position (White to move) is itself a
@@ -145,6 +163,7 @@ export function computeGaps(
 	for (const bm of bookMoves) {
 		const fromKey = fenKey(bm.fromFen);
 		if (!inScopeKeys.has(fromKey)) continue; // outside repertoire scope
+		if (anchorScope && !anchorScope.has(fromKey)) continue; // outside the anchor's subtree
 
 		const toKey = fenKey(bm.toFen);
 		if (coveredKeys.has(toKey)) continue; // user has a response here
@@ -237,6 +256,54 @@ function reachablePositionKeys(moves: MoveRow[]): Set<string> {
 }
 
 /**
+ * Returns the fenKey of every position reachable from the given start keys by
+ * following user moves, the start positions themselves included. Works on the
+ * position graph (not on move prefixes), so transpositions are handled.
+ */
+export function descendantKeys(moves: MoveRow[], startKeys: Iterable<string>): Set<string> {
+	const adj = new Map<string, MoveRow[]>();
+	for (const m of moves) {
+		const key = fenKey(m.fromFen);
+		let list = adj.get(key);
+		if (!list) {
+			list = [];
+			adj.set(key, list);
+		}
+		list.push(m);
+	}
+
+	const visited = new Set<string>();
+	const queue: string[] = [];
+	for (const key of startKeys) {
+		if (visited.has(key)) continue;
+		visited.add(key);
+		queue.push(key);
+	}
+	while (queue.length > 0) {
+		const current = queue.shift()!;
+		const children = adj.get(current);
+		if (!children) continue;
+		for (const child of children) {
+			const childKey = fenKey(child.toFen);
+			if (visited.has(childKey)) continue;
+			visited.add(childKey);
+			queue.push(childKey);
+		}
+	}
+	return visited;
+}
+
+/**
+ * Of the given anchor FENs, returns the fenKeys that exist in the repertoire
+ * graph (reachable from the starting position). Empty means none of them has
+ * been played yet, so no gap can be reported below them.
+ */
+export function anchorsInRepertoire(moves: MoveRow[], anchorFens: string[]): string[] {
+	const reachable = reachablePositionKeys(moves);
+	return anchorFens.map(fenKey).filter((key) => reachable.has(key));
+}
+
+/**
  * Loads gap data for a repertoire by querying the Lichess player-games
  * database (lichess_moves) over a rating window centered on the user's
  * trainer rating, then running computeGaps. This is the shared pipeline
@@ -262,6 +329,8 @@ function reachablePositionKeys(moves: MoveRow[]): Set<string> {
  * @param minGames          Minimum games played (within the rating window) for gap inclusion
  * @param minPopularityPct  Minimum % of games at the position for gap inclusion
  * @param trainerRating     User's trainer-mode ELO rating, or null if not set yet
+ * @param anchorFens        Optional anchor positions: when given, only gaps at or below
+ *                          them are returned (empty if none is in the repertoire)
  */
 export async function loadGapData(
 	database: typeof db,
@@ -270,7 +339,8 @@ export async function loadGapData(
 	startFen: string | null,
 	minGames: number,
 	minPopularityPct: number,
-	trainerRating: number | null
+	trainerRating: number | null,
+	anchorFens?: string[]
 ): Promise<Gap[]> {
 	// No moves.length === 0 guard here either — see the same note in
 	// computeGaps. reachablePositionKeys([]) still correctly returns
@@ -278,7 +348,17 @@ export async function loadGapData(
 	// against the players DB for White's first move.
 	const opponentTurnChar = repColor === 'WHITE' ? 'b' : 'w';
 	const reachableKeys = reachablePositionKeys(moves);
-	const opponentFenKeys = [...reachableKeys].filter(
+
+	// Optional "below this position" scope. Restricting the SQL lookup to the
+	// anchor's subtree also keeps the query small.
+	let anchorScope: Set<string> | undefined;
+	if (anchorFens && anchorFens.length > 0) {
+		const present = anchorFens.map(fenKey).filter((key) => reachableKeys.has(key));
+		if (present.length === 0) return [];
+		anchorScope = descendantKeys(moves, present);
+	}
+
+	const opponentFenKeys = [...(anchorScope ?? reachableKeys)].filter(
 		(key) => key.split(' ')[1] === opponentTurnChar
 	);
 
@@ -336,5 +416,5 @@ export async function loadGapData(
 	}
 
 	const startFens = getEffectiveStartFens(startFen, moves, repColor);
-	return computeGaps(moves, candidateMoves, repColor, startFens);
+	return computeGaps(moves, candidateMoves, repColor, startFens, anchorScope);
 }

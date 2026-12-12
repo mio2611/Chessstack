@@ -1,7 +1,8 @@
 // Dashboard page server load.
 //
 // Fetches all stats needed by the dashboard widgets:
-//   - Gap Finder (existing)
+//   - Gap Finder (existing), optionally restricted to the gaps below a
+//     position given by the ?from= URL parameter (FEN or SAN move list)
 //   - To do: due counts for Drill, Endgames and Blunders (same source as the
 //     top-menu badges, see $lib/server/due-counts)
 //   - Streak (consecutive local days with any study activity, all modules)
@@ -19,8 +20,10 @@ import {
 	antiGaffeReviewLog
 } from '#lib/db/schema.js';
 import { eq, and } from 'drizzle-orm';
-import { loadGapData } from '#lib/gaps.js';
-import type { Gap } from '#lib/gaps.js';
+import { loadGapData, anchorsInRepertoire } from '#lib/gaps.js';
+import type { Gap, GapAnchorInfo } from '#lib/gaps.js';
+import { parseAnchorInput } from '#lib/gapAnchor.js';
+import { lookupEco } from '#lib/eco.js';
 import { gapRatingWindow } from '#lib/ratings.js';
 import { scopeCards, isDue, countDueEndgame, countDueAntiGaffe } from '#lib/server/due-counts.js';
 import type { DueCounts } from '#lib/server/due-counts.js';
@@ -31,13 +34,14 @@ import {
 	periodStartDay
 } from '#lib/local-days.js';
 
-export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
+export const load: PageServerLoad = async ({ parent, locals, cookies, url }) => {
 	const { repertoires, activeRepertoireId, settings } = await parent();
 
 	// Defaults when there's nothing to show.
 	const emptyStats = {
 		repertoires,
 		gaps: [] as Gap[],
+		gapAnchor: null as GapAnchorInfo | null,
 		gapRatingLabel: gapRatingWindow(settings?.trainerRating ?? null).label,
 		todo: { drill: 0, endgame: 0, antiGaffe: 0 } as DueCounts,
 		totalCards: 0,
@@ -122,15 +126,43 @@ export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
 
 	// ── Gap Finder (players DB, rating window centered on trainerRating) ────
 	const gapRatingLabel = gapRatingWindow(settings?.trainerRating ?? null).label;
-	const gaps = await loadGapData(
-		db,
-		moves,
-		activeRep.color as 'WHITE' | 'BLACK',
-		activeRep.startFen ?? null,
-		settings?.gapMinGames ?? 10000,
-		settings?.gapMinPopularityPct ?? 5,
-		settings?.trainerRating ?? null
-	);
+	// Optional "below this position" filter (?from=<FEN or SAN moves>). The
+	// anchor is resolved to a FEN so transpositions are handled; an invalid
+	// input or an anchor absent from the repertoire is reported, never silently
+	// turned into an empty list.
+	let gapAnchor: GapAnchorInfo | null = null;
+	let anchorFens: string[] | undefined;
+	const fromParam = url.searchParams.get('from');
+	if (fromParam && fromParam.trim().length > 0) {
+		const parsed = parseAnchorInput(fromParam);
+		if (!parsed.ok) {
+			gapAnchor = { status: 'error', message: parsed.message };
+		} else {
+			const eco = await lookupEco(db, [parsed.fen]);
+			gapAnchor = {
+				status: 'ok',
+				fen: parsed.fen,
+				line: parsed.line,
+				name: eco ? `${eco.name} (${eco.code})` : null,
+				present: anchorsInRepertoire(moves, [parsed.fen]).length > 0
+			};
+			anchorFens = [parsed.fen];
+		}
+	}
+
+	const gaps =
+		gapAnchor?.status === 'error'
+			? []
+			: await loadGapData(
+					db,
+					moves,
+					activeRep.color as 'WHITE' | 'BLACK',
+					activeRep.startFen ?? null,
+					settings?.gapMinGames ?? 10000,
+					settings?.gapMinPopularityPct ?? 5,
+					settings?.trainerRating ?? null,
+					anchorFens
+				);
 
 	// ── SR cards for active repertoire ──────────────────────────────────
 	const allCards = await db
@@ -166,6 +198,7 @@ export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
 	return {
 		repertoires,
 		gaps,
+		gapAnchor,
 		gapRatingLabel,
 		todo,
 		totalCards,
