@@ -736,6 +736,16 @@
 					</a>
 				{/if}
 
+				{#if s.navHistory.length > 0}
+					<a
+						href="/?from={encodeURIComponent(s.currentFen)}"
+						class="action-chip"
+						title="Show the Gap Finder gaps at and below this position"
+					>
+						Gaps here
+					</a>
+				{/if}
+
 				<a
 					href="https://lichess.org/analysis/{(s.currentFen + ' 0 1').replaceAll(
 						' ',
