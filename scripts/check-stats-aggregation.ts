@@ -10,6 +10,9 @@ import {
 	buildChartData,
 	buildDailyStats,
 	buildSnapshotSeries,
+	countRecentLapsesByCard,
+	findEndCardIds,
+	isLapseRow,
 	isMature,
 	isStrugglingCard,
 	netSeries,
@@ -207,6 +210,72 @@ check(
 	'a window starting after the first snapshot keeps the value carried in',
 	buildSnapshotSeries(snaps, '1m', '2026-11-20')?.buckets[0],
 	{ start: '2026-10-22', total: 120, struggling: 5 }
+);
+
+// 8. Trouble by Opening: recent lapses come from the log, end cards from the move graph.
+check('Again on a Review card is a lapse', isLapseRow(row({ rating: 1 })), true);
+check(
+	'game-review failure is a lapse too',
+	isLapseRow(row({ rating: 1, source: 'REVIEW_DEVIATION' })),
+	true
+);
+check(
+	'Again in a learning step is not a lapse',
+	isLapseRow(row({ rating: 1, stateBefore: 1 })),
+	false
+);
+check('Good on a Review card is not a lapse', isLapseRow(row({ rating: 3 })), false);
+check('other sources are not lapses', isLapseRow(row({ rating: 1, source: 'ANTI_GAFFE' })), false);
+
+const since = new Date('2026-09-14T00:00:00Z');
+const lapseLog = [
+	{ ...row({ rating: 1, reviewedAt: new Date('2026-12-01T10:00:00Z') }), cardId: 1 },
+	{ ...row({ rating: 1, reviewedAt: new Date('2026-11-01T10:00:00Z') }), cardId: 1 },
+	{ ...row({ rating: 1, reviewedAt: new Date('2026-09-13T23:59:59Z') }), cardId: 1 }, // before the window
+	{ ...row({ rating: 3, reviewedAt: new Date('2026-12-02T10:00:00Z') }), cardId: 2 }, // success
+	{ ...row({ rating: 1, source: 'REVIEW_DEVIATION' }), cardId: 2 }
+];
+check(
+	'recent lapses are counted per card inside the window',
+	[...countRecentLapsesByCard(lapseLog, since)],
+	[
+		[1, 2],
+		[2, 1]
+	]
+);
+
+// 1. e4 e5 2. Nf3 (card 10 at the start, card 11 after 1...e5), nothing after 2. Nf3.
+const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const afterE4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+const afterE5 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2';
+const afterNf3 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2';
+const moveList = [
+	{ fromFen: startFen, toFen: afterE4, san: 'e4' },
+	{ fromFen: afterE4, toFen: afterE5, san: 'e5' },
+	{ fromFen: afterE5, toFen: afterNf3, san: 'Nf3' }
+];
+const cardList = [
+	{ id: 10, fromFen: startFen, san: 'e4' },
+	{ id: 11, fromFen: afterE5, san: 'Nf3' },
+	{ id: 12, fromFen: afterE5, san: 'Nc3' } // no such move in the tree: unknown, not an end card
+];
+check(
+	'only the card with no continuation is an end card',
+	[...findEndCardIds(cardList, moveList)],
+	[11]
+);
+check(
+	'a continuation that differs only by move counters still counts',
+	[
+		...findEndCardIds(
+			[{ id: 10, fromFen: startFen, san: 'e4' }],
+			[
+				{ fromFen: startFen, toFen: afterE4, san: 'e4' },
+				{ fromFen: afterE4.replace(' 0 1', ' 5 9'), toFen: afterE5, san: 'e5' }
+			]
+		)
+	],
+	[]
 );
 
 console.log(`\n${checks} checks passed`);
