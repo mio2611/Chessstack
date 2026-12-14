@@ -232,8 +232,20 @@
 			<!-- Per-Opening Stats -->
 			<div class="widget widget-wide">
 				<div class="widget-label">Trouble by Opening</div>
+				<p class="widget-note">
+					Lapses in the last {data.openingWindow.days} days. "End cards" are cards whose move leads to
+					a position with no follow-up in your repertoire: more reviews will not help there, extend the
+					line instead.
+					{#if data.openingWindow.historySince && data.openingWindow.historySince * 1000 > Date.now() - data.openingWindow.days * 86_400_000}
+						Review history only starts on {new Date(
+							data.openingWindow.historySince * 1000
+						).toLocaleDateString()}.
+					{/if}
+				</p>
 				{#if data.openingStats.length === 0}
-					<p class="widget-empty">No lapses recorded yet — nothing to concentrate on.</p>
+					<p class="widget-empty">
+						No lapses in the last {data.openingWindow.days} days — nothing to concentrate on.
+					</p>
 				{:else}
 					<ul class="opening-list">
 						{#each data.openingStats as o (`${o.code ?? 'none'}-${o.name ?? 'unclassified'}`)}
@@ -242,12 +254,16 @@
 									{#if o.code}<span class="opening-code">{o.code}</span>{/if}
 									{o.name ?? 'Unclassified position'}
 								</span>
-								<span class="opening-lapses"
-									>{o.totalLapses} lapse{o.totalLapses === 1 ? '' : 's'} across {o.totalCards} card{o.totalCards ===
-									1
+								<span class="opening-lapses">
+									{o.recentLapses} lapse{o.recentLapses === 1
 										? ''
-										: 's'} ({o.totalReviews} review{o.totalReviews === 1 ? '' : 's'})</span
-								>
+										: 's'}{#if o.recentEndCardLapses > 0}
+										({o.recentEndCardLapses} on end cards){/if}
+									· {o.strugglingCards} struggling · {o.totalCards} card{o.totalCards === 1
+										? ''
+										: 's'}
+									· {o.lapseRate.toFixed(1)}/card
+								</span>
 							</li>
 						{/each}
 					</ul>

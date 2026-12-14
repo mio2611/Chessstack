@@ -5,7 +5,7 @@
 //   - Workload forecast (due cards for the next 14 days, colour-split by maturity)
 //   - True retention (observed success rate vs. the configured target, from review_log)
 //   - Daily review/maturity aggregates for the retention and matured-cards charts
-//   - Per-opening breakdown (lapse concentration by opening name)
+//   - Per-opening breakdown (recent lapses, from review_log, by opening name)
 //   - Daily snapshots of total and struggling cards (card_snapshot)
 //
 // "Mature" follows the Anki convention: Review state and scheduledDays >= 21
@@ -21,9 +21,13 @@ import { loadFsrsConfig } from '#lib/server/fsrs-config.js';
 import { State, Rating } from '#lib/fsrs.js';
 import { resolveTimeZone, makeDayFormatter } from '#lib/local-days.js';
 import {
+	OPENING_LAPSE_WINDOW_DAYS,
 	buildDailyStats,
+	countRecentLapsesByCard,
 	countsForRetention,
+	findEndCardIds,
 	isMature,
+	isStrugglingCard,
 	type CardSnapshotPoint,
 	type DailyStat
 } from '#lib/stats-aggregation.js';
@@ -62,9 +66,15 @@ export interface OpeningStat {
 	name: string | null; // null = positions with no recognised ECO name ("Unclassified")
 	code: string | null;
 	totalCards: number;
-	totalLapses: number;
-	totalReviews: number;
-	lapseRate: number; // totalLapses / totalCards
+	recentLapses: number; // lapses in the last OPENING_LAPSE_WINDOW_DAYS days (review_log)
+	recentEndCardLapses: number; // part of recentLapses on cards with no continuation in the repertoire
+	strugglingCards: number; // cards with the red dot today (same rule as Struggling Cards)
+	lapseRate: number; // recentLapses / totalCards
+}
+
+export interface OpeningWindow {
+	days: number;
+	historySince: number | null; // unix seconds of the earliest review_log row, or null if none
 }
 
 export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
@@ -85,6 +95,7 @@ export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
 			since: null
 		} as RetentionStats,
 		openingStats: [] as OpeningStat[],
+		openingWindow: { days: OPENING_LAPSE_WINDOW_DAYS, historySince: null } as OpeningWindow,
 		dailyStats: [] as DailyStat[],
 		cardSnapshots: [] as CardSnapshotPoint[],
 		today
@@ -187,6 +198,7 @@ export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
 	const cardIds = scopedCards.map((c) => c.id);
 	const logRows = await db
 		.select({
+			cardId: reviewLog.cardId,
 			rating: reviewLog.rating,
 			reviewedAt: reviewLog.reviewedAt,
 			source: reviewLog.source,
@@ -223,7 +235,19 @@ export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
 	// the period (1 month / 1 year / deck life) and buckets it.
 	const dailyStats = buildDailyStats(logRows, timeZone);
 
-	// ── Per-Opening Stats (lapse concentration by recognised opening) ─────
+	// ── Per-Opening Stats (recent lapses by recognised opening) ───────────
+	// Lapses come from review_log over a fixed window, not from the lifetime
+	// card.lapses counter: that one never decreases, so an opening fixed long
+	// ago would keep topping the list. review_log has no rows before the
+	// fsrs-review-log deployment, so the window can be shorter than asked;
+	// historySince tells the page when that is the case.
+	const windowStart = new Date(now.getTime() - OPENING_LAPSE_WINDOW_DAYS * 86_400_000);
+	const recentLapsesByCard = countRecentLapsesByCard(logRows, windowStart);
+	const endCardIds = findEndCardIds(scopedCards, moves);
+	let historySince: Date | null = null;
+	for (const row of logRows) {
+		if (!historySince || row.reviewedAt < historySince) historySince = row.reviewedAt;
+	}
 	const ecoByFen = await lookupEcoBatch(
 		db,
 		moves,
@@ -231,7 +255,14 @@ export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
 	);
 	const byOpening = new Map<
 		string,
-		{ name: string | null; code: string | null; cards: number; lapses: number; reviews: number }
+		{
+			name: string | null;
+			code: string | null;
+			cards: number;
+			lapses: number;
+			endCardLapses: number;
+			struggling: number;
+		}
 	>();
 	for (const c of scopedCards) {
 		const match = ecoByFen.get(c.fromFen) ?? null;
@@ -243,26 +274,34 @@ export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
 				code: match?.code ?? null,
 				cards: 0,
 				lapses: 0,
-				reviews: 0
+				endCardLapses: 0,
+				struggling: 0
 			};
 			byOpening.set(key, entry);
 		}
+		const lapses = recentLapsesByCard.get(c.id) ?? 0;
 		entry.cards++;
-		entry.lapses += c.lapses ?? 0;
-		entry.reviews += c.reps ?? 0; // reps = total reviews for this card (all ratings, not just successes)
+		entry.lapses += lapses;
+		if (endCardIds.has(c.id)) entry.endCardLapses += lapses;
+		if (isStrugglingCard(c)) entry.struggling++;
 	}
 	const openingStats: OpeningStat[] = Array.from(byOpening.values())
-		.filter((e) => e.lapses > 0) // only openings actually causing trouble are interesting here
+		.filter((e) => e.lapses > 0) // only openings with recent trouble are interesting here
 		.map((e) => ({
 			name: e.name,
 			code: e.code,
 			totalCards: e.cards,
-			totalLapses: e.lapses,
-			totalReviews: e.reviews,
+			recentLapses: e.lapses,
+			recentEndCardLapses: e.endCardLapses,
+			strugglingCards: e.struggling,
 			lapseRate: e.lapses / e.cards
 		}))
-		.sort((a, b) => b.totalLapses - a.totalLapses)
+		.sort((a, b) => b.recentLapses - a.recentLapses || b.strugglingCards - a.strugglingCards)
 		.slice(0, OPENING_STATS_LIMIT);
+	const openingWindow: OpeningWindow = {
+		days: OPENING_LAPSE_WINDOW_DAYS,
+		historySince: historySince ? Math.floor(historySince.getTime() / 1000) : null
+	};
 
 	return {
 		repertoires,
@@ -270,6 +309,7 @@ export const load: PageServerLoad = async ({ parent, locals, cookies }) => {
 		forecast: forecastBuckets,
 		retention,
 		openingStats,
+		openingWindow,
 		dailyStats,
 		cardSnapshots,
 		today
