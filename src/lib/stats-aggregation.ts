@@ -8,7 +8,7 @@
 // into chart buckets (buildChartData): days for "1 month", weeks otherwise.
 
 import { Rating, State } from './fsrs';
-import { fenKey } from './fen';
+import { STARTING_FEN, fenKey } from './fen';
 import { periodStartDay, makeDayFormatter } from './local-days';
 
 /** Anki's convention: a card is mature once its interval reaches 21 days. */
@@ -383,4 +383,65 @@ export function findEndCardIds(
 		if (after !== undefined && !hasContinuation.has(after)) ids.add(c.id);
 	}
 	return ids;
+}
+
+/** End cards listed per opening in the "Trouble by Opening" widget. */
+export const END_CARDS_PER_OPENING = 5;
+
+/** An end card that lapsed recently, with the Build deep link that lands after its move. */
+export interface EndCardLapse {
+	cardId: number;
+	san: string;
+	/** Comma-separated SANs from the starting position up to and including `san`; null if unreachable. */
+	line: string | null;
+	lapses: number;
+}
+
+/**
+ * Shortest SAN path (breadth-first, same walk as the Gap Finder) from the
+ * standard starting position to every position of the repertoire graph,
+ * keyed by fenKey. Positions not reachable from the start are absent.
+ */
+export function sanPathsFromStart(
+	moves: { fromFen: string; toFen: string; san: string }[]
+): Map<string, string[]> {
+	const children = new Map<string, { toFen: string; san: string }[]>();
+	for (const m of moves) {
+		const key = fenKey(m.fromFen);
+		let list = children.get(key);
+		if (!list) {
+			list = [];
+			children.set(key, list);
+		}
+		list.push(m);
+	}
+	const root = fenKey(STARTING_FEN);
+	const paths = new Map<string, string[]>([[root, []]]);
+	const queue = [root];
+	for (let i = 0; i < queue.length; i++) {
+		const current = queue[i];
+		const path = paths.get(current)!;
+		for (const child of children.get(current) ?? []) {
+			const key = fenKey(child.toFen);
+			if (paths.has(key)) continue;
+			paths.set(key, [...path, child.san]);
+			queue.push(key);
+		}
+	}
+	return paths;
+}
+
+/** Most-failed end cards first, then those with a Build link, then by line so the order is stable. */
+export function topEndCardLapses(
+	cards: EndCardLapse[],
+	limit: number
+): { shown: EndCardLapse[]; more: number } {
+	const sorted = [...cards].sort(
+		(a, b) =>
+			b.lapses - a.lapses ||
+			Number(a.line === null) - Number(b.line === null) || // cards with a Build link first
+			(a.line ?? a.san).localeCompare(b.line ?? b.san) ||
+			a.cardId - b.cardId
+	);
+	return { shown: sorted.slice(0, limit), more: Math.max(0, sorted.length - limit) };
 }
