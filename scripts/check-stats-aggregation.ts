@@ -12,6 +12,8 @@ import {
 	buildSnapshotSeries,
 	countRecentLapsesByCard,
 	findEndCardIds,
+	sanPathsFromStart,
+	topEndCardLapses,
 	isLapseRow,
 	isMature,
 	isStrugglingCard,
@@ -19,6 +21,7 @@ import {
 	rate,
 	type ReviewLogRow
 } from '../src/lib/stats-aggregation';
+import { fenKey } from '../src/lib/fen';
 
 let checks = 0;
 function check(name: string, actual: unknown, expected: unknown) {
@@ -277,5 +280,30 @@ check(
 	],
 	[]
 );
+
+// 9. End cards list: SAN paths for the Build deep link, and the per-opening cap.
+const paths = sanPathsFromStart(moveList);
+check('path to the start is empty', paths.get(fenKey(startFen)), []);
+check('path to a position follows the moves', paths.get(fenKey(afterE5)), ['e4', 'e5']);
+check(
+	'a position outside the tree has no path',
+	paths.get(fenKey('8/8/8/8/8/8/8/K6k w - -')),
+	undefined
+);
+const cut = topEndCardLapses(
+	[
+		{ cardId: 1, san: 'a', line: 'e4,a', lapses: 2 },
+		{ cardId: 2, san: 'b', line: 'e4,b', lapses: 9 },
+		{ cardId: 3, san: 'c', line: null, lapses: 2 },
+		{ cardId: 4, san: 'd', line: 'e4,d', lapses: 5 }
+	],
+	3
+);
+check(
+	'most-failed first, ties stable',
+	cut.shown.map((c) => c.cardId),
+	[2, 4, 1]
+);
+check('cards beyond the cap are counted', cut.more, 1);
 
 console.log(`\n${checks} checks passed`);

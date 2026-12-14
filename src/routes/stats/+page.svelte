@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { PageData } from './$types';
+	import { resolve } from '$app/paths';
 	import { SvelteDate } from 'svelte/reactivity';
+	import { formatLine } from '#lib/gaps.js';
 	import RetentionChart from '#lib/components/stats/RetentionChart.svelte';
 	import MaturedChart from '#lib/components/stats/MaturedChart.svelte';
 	import SnapshotChart from '#lib/components/stats/SnapshotChart.svelte';
@@ -257,12 +259,39 @@
 								<span class="opening-lapses">
 									{o.recentLapses} lapse{o.recentLapses === 1
 										? ''
-										: 's'}{#if o.recentEndCardLapses > 0}{' '}({o.recentEndCardLapses} on end cards){/if}
+										: 's'}{#if o.recentEndCardLapses > 0}&nbsp;({o.recentEndCardLapses} on end cards){/if}
 									· {o.strugglingCards} struggling · {o.totalCards} card{o.totalCards === 1
 										? ''
 										: 's'}
 									· {o.lapseRate.toFixed(1)}/card
 								</span>
+								{#if o.endCards.length > 0}
+									<details class="opening-end-cards">
+										<summary>End cards to extend ({o.endCards.length + o.endCardsMore})</summary>
+										<ul class="end-card-list">
+											{#each o.endCards as ec (ec.cardId)}
+												<li class="end-card">
+													<span class="end-card-line">{ec.line ? formatLine(ec.line) : ec.san}</span
+													>
+													<span class="end-card-meta">
+														{ec.lapses} lapse{ec.lapses === 1 ? '' : 's'}
+														{#if ec.line}
+															·
+															<a
+																class="end-card-link"
+																href="{resolve('/build')}?line={encodeURIComponent(ec.line)}"
+																>Open in Build</a
+															>
+														{/if}
+													</span>
+												</li>
+											{/each}
+										</ul>
+										{#if o.endCardsMore > 0}
+											<p class="widget-note">and {o.endCardsMore} more</p>
+										{/if}
+									</details>
+								{/if}
 							</li>
 						{/each}
 					</ul>
@@ -471,6 +500,7 @@
 
 	.opening-item {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: space-between;
 		align-items: baseline;
 		gap: var(--space-3);
@@ -495,5 +525,43 @@
 	.opening-lapses {
 		color: var(--color-text-muted);
 		white-space: nowrap;
+	}
+
+	.opening-end-cards {
+		flex-basis: 100%;
+		color: var(--color-text-muted);
+	}
+
+	.opening-end-cards summary {
+		cursor: pointer;
+	}
+
+	.end-card-list {
+		list-style: none;
+		margin: var(--space-1) 0 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.end-card {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: var(--space-3);
+		font-size: 12px;
+	}
+
+	.end-card-line {
+		color: var(--color-text-secondary);
+	}
+
+	.end-card-meta {
+		white-space: nowrap;
+	}
+
+	.end-card-link {
+		color: var(--color-accent);
 	}
 </style>
