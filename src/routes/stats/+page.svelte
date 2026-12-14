@@ -257,8 +257,7 @@
 								<span class="opening-lapses">
 									{o.recentLapses} lapse{o.recentLapses === 1
 										? ''
-										: 's'}{#if o.recentEndCardLapses > 0}
-										({o.recentEndCardLapses} on end cards){/if}
+										: 's'}{#if o.recentEndCardLapses > 0}{' '}({o.recentEndCardLapses} on end cards){/if}
 									· {o.strugglingCards} struggling · {o.totalCards} card{o.totalCards === 1
 										? ''
 										: 's'}
