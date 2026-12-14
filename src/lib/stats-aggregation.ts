@@ -8,6 +8,7 @@
 // into chart buckets (buildChartData): days for "1 month", weeks otherwise.
 
 import { Rating, State } from './fsrs';
+import { fenKey } from './fen';
 import { periodStartDay, makeDayFormatter } from './local-days';
 
 /** Anki's convention: a card is mature once its interval reaches 21 days. */
@@ -325,4 +326,61 @@ export function buildSnapshotSeries(
 		buckets.push({ start: key, total: last.total, struggling: last.struggling });
 	}
 	return { granularity, buckets, firstDay };
+}
+
+/** Window of the "Trouble by Opening" widget: recent lapses only, in days. */
+export const OPENING_LAPSE_WINDOW_DAYS = 90;
+
+/** A review_log row plus the card it graded. */
+export type CardReviewLogRow = ReviewLogRow & { cardId: number };
+
+/**
+ * A lapse in the log: an Again on a card that was in the Review state. Same
+ * rule as the lapses counter of ts-fsrs. Scheduled drill reviews and
+ * game-review failures both count, since both are a real failure to recall a
+ * repertoire move (retention only counts drill reviews).
+ */
+export function isLapseRow(row: ReviewLogRow): boolean {
+	return (
+		(row.source === 'DRILL' || row.source === 'REVIEW_DEVIATION') &&
+		row.stateBefore === State.Review &&
+		row.rating === Rating.Again
+	);
+}
+
+/** Lapses per card id among the rows reviewed at or after `since`. */
+export function countRecentLapsesByCard(
+	rows: CardReviewLogRow[],
+	since: Date
+): Map<number, number> {
+	const byCard = new Map<number, number>();
+	for (const row of rows) {
+		if (row.reviewedAt < since || !isLapseRow(row)) continue;
+		byCard.set(row.cardId, (byCard.get(row.cardId) ?? 0) + 1);
+	}
+	return byCard;
+}
+
+/**
+ * Ids of the "end cards": the card's move leads to a position from which the
+ * repertoire holds no move at all. Typically a line whose continuation has
+ * not been built yet. A card whose move cannot be found among `moves` is not
+ * reported (unknown, not terminal).
+ */
+export function findEndCardIds(
+	cards: { id: number; fromFen: string; san: string }[],
+	moves: { fromFen: string; toFen: string; san: string }[]
+): Set<number> {
+	const hasContinuation = new Set<string>();
+	const resultOf = new Map<string, string>();
+	for (const m of moves) {
+		hasContinuation.add(fenKey(m.fromFen));
+		resultOf.set(`${fenKey(m.fromFen)}|${m.san}`, fenKey(m.toFen));
+	}
+	const ids = new Set<number>();
+	for (const c of cards) {
+		const after = resultOf.get(`${fenKey(c.fromFen)}|${c.san}`);
+		if (after !== undefined && !hasContinuation.has(after)) ids.add(c.id);
+	}
+	return ids;
 }
