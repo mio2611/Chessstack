@@ -9,7 +9,7 @@
 	},
 	"scripts": {
 		"dev": "vite dev",
-		"prebuild": "node copy-engine-assets.mjs",
+		"prebuild": "node copy-engine-assets.mjs && node copy-maia-assets.mjs",
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
@@ -36,6 +36,8 @@
 		"eslint-plugin-svelte": "^3.17.1",
 		"globals": "^17.5.0",
 		"license-checker": "^25.0.1",
+		"maia3-js": "0.2.0",
+		"onnxruntime-web": "1.31.1",
 		"prettier": "^3.8.3",
 		"prettier-plugin-svelte": "^3.4.1",
 		"svelte": "^5.57.2",

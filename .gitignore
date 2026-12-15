@@ -45,6 +45,8 @@ lichess_db_puzzle.csv
 # and verified by copy-engine-assets.mjs (see the "prebuild" script), not
 # committed. The script's scratch directory is ignored too.
 /static/engine/
+/static/maia/
+/static/ort/
 /static/.engine-tmp-*/
 
 # Import scripts — not shipped; users restore from pg_dump instead
