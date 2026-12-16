@@ -170,8 +170,9 @@ check('no negatives keeps zero at the bottom', alignZero([0, 6], [0, 46]), {
 	b: [0, 50]
 });
 
-// 10. Struggling cards (red dot on the Build graph): 3+ lapses and not mature,
-// where the graph's maturity test is strictly more than 21 days.
+// 10. Struggling cards (red dot on the Build graph): 3+ lapses and not mature.
+// Maturity is isMature everywhere (Anki's convention: 21 days or more), shared
+// by the graph, the dot and the /stats charts.
 const card = (state: number | null, lapses: number | null, scheduledDays: number | null) => ({
 	state,
 	lapses,
@@ -180,7 +181,8 @@ const card = (state: number | null, lapses: number | null, scheduledDays: number
 check('2 lapses is not struggling', isStrugglingCard(card(2, 2, 3)), false);
 check('3 lapses young card is struggling', isStrugglingCard(card(2, 3, 5)), true);
 check('3 lapses relearning card is struggling', isStrugglingCard(card(3, 3, 1)), true);
-check('3 lapses at exactly 21 days still has the dot', isStrugglingCard(card(2, 3, 21)), true);
+check('3 lapses at 20 days still has the dot', isStrugglingCard(card(2, 3, 20)), true);
+check('3 lapses at exactly 21 days is mature, no dot', isStrugglingCard(card(2, 3, 21)), false);
 check('3 lapses beyond 21 days is mature, no dot', isStrugglingCard(card(2, 3, 22)), false);
 check('null lapses is not struggling', isStrugglingCard(card(null, null, null)), false);
 
