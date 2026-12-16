@@ -123,6 +123,12 @@ export const PATCH: RequestHandler = async ({ locals, request }) => {
 		updates.playersRatingBracket = Math.max(0, Math.min(7, Math.round(body.playersRatingBracket)));
 	}
 
+	// Maia tab Elo: integer clamped to 0–5000, the range maia3-js accepts.
+	// The Build tab only offers a narrower set of presets.
+	if (typeof body.maiaElo === 'number') {
+		updates.maiaElo = Math.max(0, Math.min(5000, Math.round(body.maiaElo)));
+	}
+
 	// Board size: 0 = auto (fill container), positive integer clamped to 320–800px.
 	if (typeof body.boardSize === 'number') {
 		const val = Math.round(body.boardSize);

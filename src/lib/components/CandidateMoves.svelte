@@ -1,7 +1,7 @@
 <!--
 	CandidateMoves — sidebar panel for Build Mode and Review Mode.
 
-	Shows suggested moves at the current board position, drawn from five
+	Shows suggested moves at the current board position, drawn from six
 	independent sources — each with its own loading state so results appear
 	as soon as they're available:
 
@@ -9,11 +9,14 @@
 	  • Masters — Chessmont master game statistics & W/D/L stats (instant, local DB)
 	  • Stars — moves from specific famous players like Magnus, Fischer, etc. (instant, local DB)
 	  • Players — Lichess player game statistics by rating bracket (instant, local DB)
+	  • Maia — what a player of a chosen Elo is LIKELY to play, predicted in the
+	    browser by Maia 3 (a prediction, not observed frequencies)
 	  • Engine — Stockfish top-N analysis (~2-10s)
 
-	Five tabs switch between the sources. Book tab is shown first; if there
+	Six tabs switch between the sources. Book tab is shown first; if there
 	are no book moves the Masters tab is activated automatically, then Stars,
-	then Players, then Engine.
+	then Players, then Maia (which always has an answer, so the cascade stops
+	there unless Maia is unavailable, in which case it falls through to Engine).
 
 	When the user clicks a candidate, onSelectMove is called with the SAN of
 	that move. When the user hovers over a candidate, onHoverMove is called
@@ -46,6 +49,12 @@
 		type MultiPvLine
 	} from '#lib/client/stockfish.js';
 	import { engineStatus } from '#lib/client/engineStatus.svelte.js';
+	import {
+		MAIA_DEFAULT_ELO,
+		predictMoves as predictMaiaMoves,
+		resetMaia
+	} from '#lib/client/maia.js';
+	import { maiaStatus } from '#lib/client/maiaStatus.svelte.js';
 	import { getCachedEngineLines, cacheEngineLines } from '#lib/client/engineCache.js';
 
 	// How long to wait after the position stops changing before starting a
@@ -74,7 +83,7 @@
 		openingName: string | null;
 	}
 
-	type TabId = 'book' | 'masters' | 'stars' | 'players' | 'engine';
+	type TabId = 'book' | 'masters' | 'stars' | 'players' | 'maia' | 'engine';
 
 	interface MastersMove {
 		san: string;
@@ -112,6 +121,15 @@
 		starsPlayerSlug?: string | null;
 		/** Fires when the user changes the Stars player selection. */
 		onStarsSettingsChanged?: (slug: string) => void;
+		/** Elo the Maia tab predicts moves for (global setting). */
+		maiaElo?: number;
+		/** Fires when the user changes the Maia Elo. */
+		onMaiaSettingsChanged?: (elo: number) => void;
+		/**
+		 * Positions played before `currentFen`, oldest first, excluding it. Maia 3
+		 * uses up to the last 8; without them it only sees the board.
+		 */
+		priorFens?: string[];
 	}
 
 	let {
@@ -129,7 +147,10 @@
 		playersRatingBracket = DEFAULT_BRACKET_ID,
 		onPlayersSettingsChanged,
 		starsPlayerSlug = null,
-		onStarsSettingsChanged
+		onStarsSettingsChanged,
+		maiaElo = MAIA_DEFAULT_ELO,
+		onMaiaSettingsChanged,
+		priorFens = []
 	}: Props = $props();
 
 	// ── Book state ────────────────────────────────────────────────────────────
@@ -240,6 +261,15 @@
 			});
 	});
 
+	// ── Maia state (the rest, and the effect, are with the Maia section below) ─
+	interface MaiaRow {
+		san: string;
+		uci: string;
+		probability: number;
+	}
+
+	let maiaRows = $state<MaiaRow[]>([]);
+
 	// ── Tab state ─────────────────────────────────────────────────────────────
 	let activeTab = $state<TabId>('book');
 	// Prevents auto-switch from overriding a deliberate user tab click.
@@ -260,8 +290,27 @@
 					? starsMoves.map((m) => m.san)
 					: activeTab === 'players'
 						? playersMoves.map((m) => m.san)
-						: engineCandidates.map((c) => c.san)
+						: activeTab === 'maia'
+							? maiaRows.map((r) => r.san)
+							: engineCandidates.map((c) => c.san)
 	);
+
+	// ── Tab bar scrolling ─────────────────────────────────────────────────────
+	// Six tabs do not always fit the narrowest sidebar, so the bar scrolls
+	// sideways as a safety net; keep the active tab (and its count, which
+	// appears once loaded) in view. Scrolls the bar only, never the page.
+	let tabBarEl = $state<HTMLDivElement | null>(null);
+	$effect(() => {
+		void activeTab;
+		void activeSans.length;
+		const bar = tabBarEl;
+		const el = bar?.querySelector<HTMLElement>('.tab.active');
+		if (!bar || !el) return;
+		const left = el.offsetLeft;
+		const right = left + el.offsetWidth;
+		if (left < bar.scrollLeft) bar.scrollLeft = left;
+		else if (right > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = right - bar.clientWidth;
+	});
 
 	// ── Notify parent when the visible candidate list changes ────────────────
 	$effect(() => {
@@ -555,9 +604,11 @@
 			})
 			.then((data) => {
 				playersMoves = data.moves ?? [];
-				// Auto-cascade to engine if players also empty and user hasn't clicked.
+				// Auto-cascade to Maia if players also empty and user hasn't clicked.
+				// Maia always has an answer, so the cascade stops there (it only
+				// continues to Engine when Maia is unavailable, see the Maia effect).
 				if (playersMoves.length === 0 && !userClickedTab) {
-					activeTab = 'engine';
+					activeTab = 'maia';
 				}
 			})
 			.catch((err) => {
@@ -565,6 +616,122 @@
 			})
 			.finally(() => {
 				if (!controller.signal.aborted) playersLoading = false;
+			});
+
+		return () => {
+			controller.abort();
+		};
+	});
+
+	// ── Maia — client-side human-like move prediction ────────────────────────
+	// Runs in the browser via $lib/client/maia (model and WASM served from this
+	// origin, see that module). The list is a PREDICTION of what a player of
+	// the selected Elo is likely to play, not observed frequencies: it is never
+	// merged into the Players / Masters statistics or their coloring.
+	const MAIA_MIN_PROBABILITY = 0.01;
+	const MAIA_MIN_ROWS = 3;
+	const MAIA_MAX_ROWS = 8;
+	// Presets offered by the selector. maia3-js accepts 0 to 5000; this is a
+	// product choice of a sensible window, not a verified reliability range.
+	const MAIA_ELO_OPTIONS = Array.from({ length: 13 }, (_, i) => 1000 + i * 100);
+
+	// Probability mass of the legal moves that are not listed.
+	let maiaOther = $state(0);
+	let maiaLoading = $state(false);
+	// The model cannot be used (see MaiaUnavailableError): shown with a retry
+	// button. Distinct from an empty list, which Maia never returns for a
+	// position that has a legal move.
+	let maiaUnavailable = $state(false);
+	// Bumped by the retry button so the effect runs again for the same position.
+	let maiaRetryToken = $state(0);
+	// Local override: null means "use the prop". Set when the user picks an Elo
+	// in the dropdown; cleared when the prop catches up (after settings PATCH).
+	let maiaEloOverride = $state<number | null>(null);
+	let selectedMaiaElo = $derived(maiaEloOverride ?? maiaElo);
+
+	$effect(() => {
+		if (maiaEloOverride !== null && maiaElo === maiaEloOverride) {
+			maiaEloOverride = null;
+		}
+	});
+
+	// Retry after a Maia failure. User-initiated only (see resetMaia).
+	function retryMaia(): void {
+		resetMaia();
+		maiaRetryToken++;
+	}
+
+	function uciToSan(fen: string, uci: string): string | null {
+		try {
+			const move = new Chess(fen).move({
+				from: uci.slice(0, 2),
+				to: uci.slice(2, 4),
+				promotion: uci.length > 4 ? uci[4] : undefined
+			});
+			return move.san;
+		} catch {
+			return null;
+		}
+	}
+
+	$effect(() => {
+		const fen = currentFen;
+		const tab = activeTab;
+		const elo = selectedMaiaElo;
+		const prior = priorFens;
+		void maiaRetryToken; // re-run on retry, for the same position
+
+		// Not viewing Maia tab — reset state and do nothing (nothing is loaded
+		// or downloaded until the tab is first shown).
+		if (tab !== 'maia') {
+			maiaRows = [];
+			maiaOther = 0;
+			maiaLoading = false;
+			maiaUnavailable = false;
+			return;
+		}
+
+		const controller = new AbortController();
+
+		maiaLoading = true;
+		maiaUnavailable = false;
+		maiaRows = [];
+		maiaOther = 0;
+
+		// topK 0: policy only. The per-move WDL costs one extra forward pass per
+		// candidate and this tab does not show it.
+		predictMaiaMoves({
+			fen,
+			selfElo: elo,
+			priorFens: prior,
+			topK: 0,
+			signal: controller.signal
+		})
+			.then((prediction) => {
+				const rows: MaiaRow[] = [];
+				let shown = 0;
+				for (const m of prediction.moves) {
+					if (rows.length >= MAIA_MAX_ROWS) break;
+					if (rows.length >= MAIA_MIN_ROWS && m.probability < MAIA_MIN_PROBABILITY) break;
+					const san = uciToSan(fen, m.uci);
+					if (san === null) continue;
+					rows.push({ san, uci: m.uci, probability: m.probability });
+					shown += m.probability;
+				}
+				maiaRows = rows;
+				maiaOther = Math.max(0, 1 - shown);
+			})
+			.catch((err) => {
+				if (err?.name === 'AbortError') return;
+				// A position with no legal move (checkmate / stalemate): nothing to list.
+				if (err instanceof RangeError) return;
+				maiaUnavailable = true;
+				// Maia is the end of the automatic cascade only while it works: when it
+				// is unavailable, carry on to Engine (unless the user chose this tab).
+				if (!userClickedTab) activeTab = 'engine';
+			})
+			.finally(() => {
+				if (!controller.signal.aborted) maiaLoading = false;
 			});
 
 		return () => {
@@ -766,14 +933,16 @@
 
 <div class="section">
 	<!-- Tab bar -->
-	<div class="tab-bar">
+	<div class="tab-bar" bind:this={tabBarEl}>
 		<button
 			class="tab"
 			class:active={activeTab === 'book'}
 			onclick={() => selectTab('book')}
 			type="button"
 		>
-			Book{#if activeTab === 'book' && !bookLoading && bookCandidates.length > 0}&nbsp;({bookCandidates.length}){/if}
+			Book{#if activeTab === 'book' && !bookLoading && bookCandidates.length > 0}<span
+					class="tab-count">({bookCandidates.length})</span
+				>{/if}
 		</button>
 		<button
 			class="tab"
@@ -781,7 +950,9 @@
 			onclick={() => selectTab('masters')}
 			type="button"
 		>
-			Masters{#if activeTab === 'masters' && !mastersLoading && mastersMoves.length > 0}&nbsp;({mastersMoves.length}){/if}
+			Masters{#if activeTab === 'masters' && !mastersLoading && mastersMoves.length > 0}<span
+					class="tab-count">({mastersMoves.length})</span
+				>{/if}
 		</button>
 		<button
 			class="tab"
@@ -789,7 +960,9 @@
 			onclick={() => selectTab('stars')}
 			type="button"
 		>
-			Stars{#if activeTab === 'stars' && !starsLoading && starsMoves.length > 0}&nbsp;({starsMoves.length}){/if}
+			Stars{#if activeTab === 'stars' && !starsLoading && starsMoves.length > 0}<span
+					class="tab-count">({starsMoves.length})</span
+				>{/if}
 		</button>
 		<button
 			class="tab"
@@ -797,7 +970,19 @@
 			onclick={() => selectTab('players')}
 			type="button"
 		>
-			Players{#if activeTab === 'players' && !playersLoading && playersMoves.length > 0}&nbsp;({playersMoves.length}){/if}
+			Players{#if activeTab === 'players' && !playersLoading && playersMoves.length > 0}<span
+					class="tab-count">({playersMoves.length})</span
+				>{/if}
+		</button>
+		<button
+			class="tab"
+			class:active={activeTab === 'maia'}
+			onclick={() => selectTab('maia')}
+			type="button"
+		>
+			Maia{#if activeTab === 'maia' && !maiaLoading && maiaRows.length > 0}<span class="tab-count"
+					>({maiaRows.length})</span
+				>{/if}
 		</button>
 		<button
 			class="tab"
@@ -805,7 +990,9 @@
 			onclick={() => selectTab('engine')}
 			type="button"
 		>
-			Engine{#if activeTab === 'engine' && !engineLoading && engineCandidates.length > 0}&nbsp;({engineCandidates.length}){/if}
+			Engine{#if activeTab === 'engine' && !engineLoading && engineCandidates.length > 0}<span
+					class="tab-count">({engineCandidates.length})</span
+				>{/if}
 		</button>
 	</div>
 
@@ -972,6 +1159,60 @@
 			{/if}
 		{/if}
 
+		<!-- ── Maia tab content ──────────────────────────────────────────────── -->
+	{:else if activeTab === 'maia'}
+		<div class="rating-selector">
+			<select
+				value={selectedMaiaElo}
+				onchange={(e) => {
+					const val = parseInt(e.currentTarget.value, 10);
+					maiaEloOverride = val;
+					onMaiaSettingsChanged?.(val);
+				}}
+			>
+				{#each MAIA_ELO_OPTIONS as elo (elo)}
+					<option value={elo}>Elo {elo}</option>
+				{/each}
+			</select>
+		</div>
+		{#if maiaUnavailable}
+			<p class="empty-hint">Maia model is not available.</p>
+			<button class="retry-btn" type="button" onclick={retryMaia}>Retry</button>
+		{:else if maiaLoading}
+			<div class="loading">
+				{maiaStatus.state === 'loading' ? 'Loading Maia model…' : 'Predicting…'}
+			</div>
+		{:else if maiaRows.length === 0}
+			<p class="empty-hint">No legal moves in this position.</p>
+		{:else}
+			<div class="candidate-list" bind:this={listEl}>
+				{#each maiaRows as r, idx (r.uci)}
+					<button
+						class="candidate-row"
+						class:candidate-highlighted={highlightedIndex === idx}
+						onclick={() => onSelectMove(r.san)}
+						onmouseenter={() => onHoverMove?.(r.san)}
+						onmouseleave={() => onHoverMove?.(null)}
+						{disabled}
+					>
+						<div class="candidate-main">
+							<span class="candidate-san">{r.san}</span>
+							<span class="maia-bar" title="{(r.probability * 100).toFixed(1)}%">
+								<span class="maia-bar-fill" style="width: {r.probability * 100}%"></span>
+							</span>
+							<span class="maia-pct"
+								>{(r.probability * 100).toFixed(r.probability < 0.1 ? 1 : 0)}%</span
+							>
+						</div>
+					</button>
+				{/each}
+			</div>
+			<div class="maia-note">
+				Predicted by Maia, Elo ~{selectedMaiaElo}
+				{#if maiaOther >= 0.005}· other moves {(maiaOther * 100).toFixed(0)}%{/if}
+			</div>
+		{/if}
+
 		<!-- ── Engine tab content ────────────────────────────────────────────── -->
 	{:else if engineError}
 		<p class="empty-hint">Could not load engine suggestions.</p>
@@ -1031,15 +1272,28 @@
 	/* ── Tab bar ─────────────────────────────────────────────────────────────── */
 
 	.tab-bar {
+		position: relative; /* offsetParent of the tabs, for scrolling the active one into view */
 		display: flex;
 		gap: 0;
-		border-bottom: 1px solid var(--color-border);
+		/* Six tabs can exceed the narrowest sidebars: scroll sideways instead of
+		   truncating labels. The bottom rule is an inset shadow rather than a
+		   border so the tabs' own underline needs no negative margin, which
+		   would be clipped by this scroll container. */
+		overflow-x: auto;
+		scrollbar-width: none;
+		box-shadow: inset 0 -1px 0 var(--color-border);
+	}
+
+	.tab-bar::-webkit-scrollbar {
+		display: none;
 	}
 
 	.tab {
-		flex: 1;
-		min-width: 0;
-		padding: var(--space-2);
+		flex: 0 0 auto;
+		display: flex;
+		align-items: baseline;
+		gap: 4px;
+		padding: var(--space-2) 7px;
 		background: none;
 		border: none;
 		border-bottom: 2px solid transparent;
@@ -1048,13 +1302,17 @@
 		font-size: 12px;
 		font-weight: 500;
 		cursor: pointer;
-		overflow: hidden;
-		text-overflow: ellipsis;
 		white-space: nowrap;
 		transition:
 			color var(--dur-fast) var(--ease-snap),
 			border-color var(--dur-fast) var(--ease-snap);
-		margin-bottom: -1px;
+	}
+
+	/* The count of the active tab sits outside the label so it can never push
+	   the label into truncation. */
+	.tab-count {
+		font-weight: 400;
+		opacity: 0.8;
 	}
 
 	.tab:hover:not(:disabled) {
@@ -1297,6 +1555,36 @@
 		color: var(--color-danger);
 	}
 
+	/* ── Maia tab — probability bar ──────────────────────────────────────────── */
+
+	.maia-bar {
+		flex: 1;
+		align-self: center;
+		height: 6px;
+		background: var(--color-border);
+		border-radius: 3px;
+		overflow: hidden;
+	}
+
+	.maia-bar-fill {
+		display: block;
+		height: 100%;
+		background: var(--color-accent);
+	}
+
+	.maia-pct {
+		min-width: 4ch;
+		text-align: right;
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		color: var(--color-text-muted);
+	}
+
+	.maia-note {
+		font-size: 11px;
+		color: var(--color-text-muted);
+	}
+
 	/* ── Mobile compact mode ── --bp-md */
 	@media (max-width: 767px) {
 		.tab {
@@ -1323,11 +1611,6 @@
 
 	/* ── Small phones (< 480px) ── --bp-sm */
 	@media (max-width: 479px) {
-		.tab-bar {
-			overflow-x: auto;
-			-webkit-overflow-scrolling: touch;
-		}
-
 		.tab {
 			font-size: 11px;
 			padding: var(--space-2) var(--space-1);

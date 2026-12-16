@@ -739,6 +739,9 @@
 					onPlayersSettingsChanged={() => {}}
 					starsPlayerSlug={data.settings?.starsPlayerSlug ?? null}
 					onStarsSettingsChanged={() => {}}
+					maiaElo={data.settings?.maiaElo ?? 1500}
+					onMaiaSettingsChanged={() => {}}
+					priorFens={s.navHistory.map((e) => e.fromFen)}
 				/>
 			{/if}
 			<PrepMovePanel state={s} {highlightedIdx} />
