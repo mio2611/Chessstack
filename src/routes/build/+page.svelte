@@ -64,8 +64,12 @@
 	let highlightedCandidateIdx = $state<number | null>(null);
 	let highlightedContinuationIdx = $state<number | null>(null);
 	let activeCandidates = $state<string[]>([]);
-	let requestedTab = $state<'book' | 'masters' | 'stars' | 'players' | 'engine' | null>(null);
-	let currentCandidateTab = $state<'book' | 'masters' | 'stars' | 'players' | 'engine'>('book');
+	let requestedTab = $state<'book' | 'masters' | 'stars' | 'players' | 'maia' | 'engine' | null>(
+		null
+	);
+	let currentCandidateTab = $state<'book' | 'masters' | 'stars' | 'players' | 'maia' | 'engine'>(
+		'book'
+	);
 
 	// ── Eval bar state ────────────────────────────────────────────────────────
 	let evalCp = $state<number | null>(null);
@@ -87,11 +91,12 @@
 		});
 	}
 
-	const TAB_ORDER: Array<'book' | 'masters' | 'stars' | 'players' | 'engine'> = [
+	const TAB_ORDER: Array<'book' | 'masters' | 'stars' | 'players' | 'maia' | 'engine'> = [
 		'book',
 		'masters',
 		'stars',
 		'players',
+		'maia',
 		'engine'
 	];
 
@@ -648,6 +653,15 @@
 					body: JSON.stringify({ starsPlayerSlug: slug })
 				});
 			}}
+			maiaElo={data.settings?.maiaElo ?? 1500}
+			onMaiaSettingsChanged={(elo) => {
+				fetch('/api/settings', {
+					method: 'PATCH',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ maiaElo: elo })
+				});
+			}}
+			priorFens={[...s.fenHistory].reverse()}
 		/>
 
 		<!-- Navigation controls -->
