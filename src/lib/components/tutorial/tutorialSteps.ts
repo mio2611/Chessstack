@@ -24,7 +24,7 @@ export const TUTORIAL_STEPS: TutorialStepDef[] = [
 	{
 		page: '/build',
 		title: 'Build Your Repertoire',
-		body: 'Play moves on the board to build your repertoire. Drag a piece or click to move. Each move saves automatically. Use the suggestion tabs on the right (Book, Masters, Stars, Players, Engine) to find the best moves. Play 8 moves to continue.',
+		body: 'Play moves on the board to build your repertoire. Drag a piece or click to move. Each move saves automatically. Use the suggestion tabs on the right (Book, Masters, Stars, Players, Maia, Engine) to find the best moves. Play 8 moves to continue.',
 		autoAdvance: true
 	},
 	{
