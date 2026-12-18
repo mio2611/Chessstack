@@ -526,6 +526,7 @@
 			currentIdx={s.navHistory.length - 1}
 			onNavigate={s.navigateToHistoryIdx}
 			isExploreEntry={s.exploreMode ? s.isExploreNavEntry : undefined}
+			onPreviewFen={(fen) => (previewFen = fen)}
 		/>
 
 		<!-- Moves from the current position -->
