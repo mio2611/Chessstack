@@ -10,6 +10,8 @@
 
 	Events:
 	  onNavigate(idx) — called when the user clicks a move to jump to that position
+	  onPreviewFen(fen) — called with the position after the hovered move, or null
+	    when the pointer leaves, so the board can preview it (same as the graph)
 -->
 
 <script lang="ts">
@@ -20,9 +22,15 @@
 		currentIdx: number;
 		onNavigate: (idx: number) => void;
 		isExploreEntry?: (idx: number) => boolean;
+		onPreviewFen?: (fen: string | null) => void;
 	}
 
-	let { movePairs, currentIdx, onNavigate, isExploreEntry }: Props = $props();
+	let { movePairs, currentIdx, onNavigate, isExploreEntry, onPreviewFen }: Props = $props();
+
+	function handleClick(idx: number) {
+		onPreviewFen?.(null);
+		onNavigate(idx);
+	}
 </script>
 
 {#if movePairs.length > 0}
@@ -35,7 +43,9 @@
 					class="move-san"
 					class:is-current={currentIdx === i * 2}
 					class:is-explore={isExploreEntry?.(i * 2)}
-					onclick={() => onNavigate(i * 2)}
+					onclick={() => handleClick(i * 2)}
+					onmouseenter={() => onPreviewFen?.(pair[0].toFen)}
+					onmouseleave={() => onPreviewFen?.(null)}
 				>
 					{pair[0].san}
 				</button>
@@ -44,7 +54,9 @@
 						class="move-san move-san--black"
 						class:is-current={currentIdx === i * 2 + 1}
 						class:is-explore={isExploreEntry?.(i * 2 + 1)}
-						onclick={() => onNavigate(i * 2 + 1)}
+						onclick={() => handleClick(i * 2 + 1)}
+						onmouseenter={() => onPreviewFen?.(pair[1]!.toFen)}
+						onmouseleave={() => onPreviewFen?.(null)}
 					>
 						{pair[1].san}
 					</button>
