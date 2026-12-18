@@ -37,6 +37,7 @@
 	import {
 		evaluateChildren,
 		cancelChildEvals,
+		selectMaiaMovesToEvaluate,
 		selectMovesToEvaluate,
 		type ChildEval
 	} from '#lib/client/playerEvals.js';
@@ -747,16 +748,23 @@
 	$effect(() => {
 		const fen = currentFen;
 		const tab = activeTab;
-		const moves = tab === 'players' ? playersMoves : tab === 'masters' ? mastersMoves : [];
-		const loading = tab === 'players' ? playersLoading : mastersLoading;
 		const moverIsWhite = fen.split(' ')[1] !== 'b';
 
 		parentEval = null;
 		childEvals.clear();
 		childEvalPending = 0;
-		if ((tab !== 'players' && tab !== 'masters') || loading || moves.length === 0) return;
+		if (tab !== 'players' && tab !== 'masters' && tab !== 'maia') return;
 
-		const sans = selectMovesToEvaluate(moves);
+		// Players and Masters pick the most played moves, Maia the most probable
+		// ones (same budget, see evalSelection.ts). Only the active tab's state
+		// is read, so the effect does not rerun for the other tabs' updates.
+		const loading =
+			tab === 'players' ? playersLoading : tab === 'masters' ? mastersLoading : maiaLoading;
+		if (loading) return;
+		const sans =
+			tab === 'maia'
+				? selectMaiaMovesToEvaluate(maiaRows)
+				: selectMovesToEvaluate(tab === 'players' ? playersMoves : mastersMoves);
 		if (sans.length === 0) return;
 
 		let cancelled = false;
@@ -889,26 +897,57 @@
 		return moverIsWhite ? cp : -cp;
 	}
 
-	// Background tint for a Players- or Masters-tab move, by how much the move
-	// costs the side that plays it compared with the position before the move:
-	// <20cp good, 20-50cp neutral, >50cp bad. The reference is the eval of the
-	// position itself, not the other moves of the list, so a move has the same
-	// color in both tabs. A negative loss can only come from search noise
-	// between the position and its moves, and counts as no loss. Returns ''
-	// for rows outside those two tabs, before the reference is known, and for
+	// Background tint for a Players-, Masters- or Maia-tab move, by how much
+	// the move costs the side that plays it compared with the position before
+	// the move: <20cp good, 20-50cp neutral, >50cp bad. The reference is the
+	// eval of the position itself, not the other moves of the list, so a move
+	// has the same color in every tab. A negative loss can only come from
+	// search noise between the position and its moves, and counts as no loss.
+	// Null for rows outside those tabs, before the reference is known, and for
 	// moves not (yet) evaluated.
-	function moveEvalBgClass(m: MastersMove): string {
-		if ((activeTab !== 'players' && activeTab !== 'masters') || parentEval === null) return '';
-		const ev = childEvals.get(m.san);
-		if (!ev) return '';
+	interface MoveEvalInfo {
+		cls: 'move-eval-good' | 'move-eval-neutral' | 'move-eval-bad';
+		/** Centipawns the move costs its player (0 if none). Meaningless when `mate`. */
+		lossCp: number;
+		/** A forced mate is involved before or after the move: the cp figure would be meaningless. */
+		mate: boolean;
+	}
+
+	function moveEvalInfo(san: string): MoveEvalInfo | null {
+		if (
+			(activeTab !== 'players' && activeTab !== 'masters' && activeTab !== 'maia') ||
+			parentEval === null
+		) {
+			return null;
+		}
+		const ev = childEvals.get(san);
+		if (!ev) return null;
 		const { moverIsWhite } = parentEval;
 		const before = moverScore(parentEval.ev.evalCp, parentEval.ev.evalMate, moverIsWhite);
 		const after = moverScore(ev.evalCp, ev.evalMate, moverIsWhite);
-		if (before === null || after === null) return '';
+		if (before === null || after === null) return null;
 		const loss = Math.max(0, before - after);
-		if (loss < 20) return 'move-eval-good';
-		if (loss < 50) return 'move-eval-neutral';
-		return 'move-eval-bad';
+		const cls = loss < 20 ? 'move-eval-good' : loss < 50 ? 'move-eval-neutral' : 'move-eval-bad';
+		return {
+			cls,
+			lossCp: loss,
+			mate: parentEval.ev.evalMate !== null || ev.evalMate !== null
+		};
+	}
+
+	function moveEvalBgClass(m: { san: string }): string {
+		return moveEvalInfo(m.san)?.cls ?? '';
+	}
+
+	// Tooltip of a Maia row: the predicted probability, then what the move
+	// costs once its evaluation is in.
+	function maiaRowTitle(r: MaiaRow): string {
+		const pct = `${(r.probability * 100).toFixed(1)}%`;
+		const info = moveEvalInfo(r.san);
+		if (info === null) return pct;
+		return info.mate
+			? `${pct} · forced mate involved`
+			: `${pct} · costs ${Math.round(info.lossCp)} cp`;
 	}
 
 	// ── Scroll-into-view for keyboard navigation ─────────────────────────
@@ -1190,6 +1229,10 @@
 					<button
 						class="candidate-row"
 						class:candidate-highlighted={highlightedIndex === idx}
+						class:move-eval-good={moveEvalBgClass(r) === 'move-eval-good'}
+						class:move-eval-neutral={moveEvalBgClass(r) === 'move-eval-neutral'}
+						class:move-eval-bad={moveEvalBgClass(r) === 'move-eval-bad'}
+						title={maiaRowTitle(r)}
 						onclick={() => onSelectMove(r.san)}
 						onmouseenter={() => onHoverMove?.(r.san)}
 						onmouseleave={() => onHoverMove?.(null)}
@@ -1197,7 +1240,7 @@
 					>
 						<div class="candidate-main">
 							<span class="candidate-san">{r.san}</span>
-							<span class="maia-bar" title="{(r.probability * 100).toFixed(1)}%">
+							<span class="maia-bar">
 								<span class="maia-bar-fill" style="width: {r.probability * 100}%"></span>
 							</span>
 							<span class="maia-pct"
@@ -1207,6 +1250,9 @@
 					</button>
 				{/each}
 			</div>
+			{#if childEvalPending > 0}
+				<p class="eval-pending">Evaluating moves…</p>
+			{/if}
 			<div class="maia-note">
 				Predicted by Maia, Elo ~{selectedMaiaElo}
 				{#if maiaOther >= 0.005}· other moves {(maiaOther * 100).toFixed(0)}%{/if}
@@ -1405,8 +1451,8 @@
 		cursor: default;
 	}
 
-	/* ── Players and Masters tabs — background tint by centipawn loss ───────── */
-	/* Subtle tint + left border so the WDL bar underneath stays legible. */
+	/* ── Players, Masters and Maia tabs — background tint by centipawn loss ─── */
+	/* Subtle tint + left border so the WDL / probability bar stays legible. */
 
 	.move-eval-good {
 		background: rgba(63, 176, 110, 0.12);
