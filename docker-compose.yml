@@ -22,7 +22,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ghcr.io/pvttwinkle/chessstack:latest
+    image: ghcr.io/mio2611/chessstack:latest
     container_name: chessstack-app
     restart: unless-stopped
     ports:
