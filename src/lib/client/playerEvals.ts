@@ -1,5 +1,5 @@
 // Background evals of a position and of the positions reached by each of its
-// candidate moves (Players and Masters tabs), used only to color-code those
+// candidate moves (Players, Masters and Maia tabs), used only to color-code those
 // rows by the centipawn loss of the move for the side that plays it: the
 // eval of the parent position is the reference, so a move has the same color
 // in every tab. Runs on the client Stockfish at TARGET_DEPTH,
@@ -27,14 +27,18 @@ import {
 	type EvalResult
 } from './stockfish';
 
-/** Upper bound on evaluated (and therefore colored) moves per position. */
-export const MAX_EVALUATED_MOVES = 5;
-
-/** A move beyond the first MIN_EVALUATED_MOVES is only evaluated if it accounts for at least this share of the games listed for the position. */
-export const MIN_GAMES_SHARE = 0.05;
-
-/** Always evaluate at least this many moves (when they exist), whatever their share of the games: guarantees the most played move is colored even if the shares are degenerate (no game counted, very scattered list). Every move is compared with the parent position, not with its siblings, so one is enough. */
-export const MIN_EVALUATED_MOVES = 1;
+// Which moves get evaluated lives in evalSelection.ts, a module with no
+// browser or Svelte dependency, so it can be checked from a plain Node script
+// (scripts/check-maia-evals.ts). Re-exported here: callers keep importing it
+// from this file.
+export {
+	MAX_EVALUATED_MOVES,
+	MIN_EVALUATED_MOVES,
+	MIN_GAMES_SHARE,
+	MIN_MAIA_PROBABILITY,
+	selectMaiaMovesToEvaluate,
+	selectMovesToEvaluate
+} from './evalSelection';
 
 /** Eval of a resulting position, in WHITE's perspective (same convention as the Engine tab). */
 export interface ChildEval {
@@ -55,31 +59,6 @@ export function terminalChildEval(chess: Chess): ChildEval | null {
 	if (chess.isCheckmate()) return { evalCp: null, evalMate: chess.turn() === 'b' ? 1 : -1 };
 	if (chess.isStalemate()) return { evalCp: 0, evalMate: null };
 	return null;
-}
-
-interface MoveStat {
-	san: string;
-	totalGames: number;
-}
-
-/**
- * Picks which moves to evaluate: the most played ones, at most
- * MAX_EVALUATED_MOVES, dropping any beyond the first MIN_EVALUATED_MOVES
- * whose share of the listed games is below MIN_GAMES_SHARE. `moves` must be
- * sorted by totalGames descending (as /api/players returns them).
- */
-export function selectMovesToEvaluate(moves: MoveStat[]): string[] {
-	const total = moves.reduce((sum, m) => sum + m.totalGames, 0);
-	const selected: string[] = [];
-	for (const m of moves) {
-		if (selected.length >= MAX_EVALUATED_MOVES) break;
-		const keep =
-			selected.length < MIN_EVALUATED_MOVES ||
-			(total > 0 && m.totalGames / total >= MIN_GAMES_SHARE);
-		if (!keep) break;
-		selected.push(m.san);
-	}
-	return selected;
 }
 
 const EVALS_ENDPOINT = '/api/players/evals';
