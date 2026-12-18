@@ -10,19 +10,21 @@
 
 <p align="center">
   Build your own opening repertoire on an interactive board, train with intelligent spaced repetition,
-  prepare against specific opponents, and review your games - all offline, all yours.
+  prepare against specific opponents, and review your games - all self-hosted, all yours.
 </p>
+
+> This is an independent fork of
+> [PvtTwinkle/Chessstack](https://github.com/PvtTwinkle/Chessstack). It has diverged
+> significantly from the original and is developed separately.
 
 ---
 
 <p align="center">
-  <img src="docs/screenshots/dashboard.png" alt="Dashboard" width="400" />
-  &nbsp;&nbsp;
   <img src="docs/screenshots/build.png" alt="Build Mode" width="400" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/drill.png" alt="Drill Mode" width="400" />
 </p>
 <p align="center">
-  <img src="docs/screenshots/drill.png" alt="Drill Mode" width="400" />
-  &nbsp;&nbsp;
   <img src="docs/screenshots/prep.png" alt="Opponent Prep" width="400" />
 </p>
 
@@ -42,7 +44,8 @@ shows candidate moves from multiple sources to help you choose your lines:
 - Stockfish engine evaluations
 
 You can annotate any move with notes, bulk-import variations from PGN files, and
-export your full repertoire as PGN.
+export your full repertoire as PGN. A graph view shows the repertoire as a network
+of positions, with markers for mature and struggling cards.
 
 ### Training
 
@@ -50,8 +53,19 @@ The drill system uses the FSRS spaced repetition algorithm to schedule your revi
 The board auto-plays your opponent's moves, you respond, and the algorithm adjusts
 the schedule based on how well you know each position.
 
-Puzzles are pulled from the Lichess puzzle database, filtered to match the openings
-in your repertoire. You can also filter by rating, theme, and opening family.
+Puzzles are pulled from the Lichess puzzle database. You can filter them by rating,
+theme and opening family, or restrict them to the openings in your repertoire. An
+adaptive puzzle rating follows your results.
+
+The opening trainer lets you play against a computer opponent whose moves are
+weighted by real game statistics, from the Lichess or masters database.
+
+### Endgames
+
+Drill endgame positions with up to 7 pieces. Each move is checked against the
+[Lichess tablebase](https://tablebase.lichess.ovh), and reviews are scheduled
+automatically from your results. The positions are not bundled with the image: see
+[Importing endgame positions](#importing-endgame-positions).
 
 ### Preparation
 
@@ -63,14 +77,24 @@ For post-game review, paste a PGN or import games to see where you or your oppon
 deviated from your prep. You can add new moves to your repertoire right from the
 review screen.
 
+The review screen can also scan a game for middlegame mistakes. The positions you
+keep become cards in the anti-blunder drill.
+
+### Engine analysis
+
+Interactive analysis and game scanning run Stockfish (WebAssembly) in your browser,
+so they do not depend on the server's CPU. The trainer's final evaluation still uses
+the Stockfish binary on the server.
+
 ### Dashboard & Analytics
 
 The dashboard shows what to do now: due cards per module, review streaks and
 the next review.
 
-The gap finder detects opponent moves your repertoire doesn't cover, weighted by
-how often they appear in master games. The stats page charts deck composition,
-workload, retention and lapses per opening.
+The gap finder detects popular opponent moves your repertoire doesn't cover, based
+on Lichess games around your rating. You can narrow it to the lines below a given
+position. The stats page charts deck composition, workload, retention and lapses per
+opening.
 
 You can also set daily, weekly, or monthly puzzle goals.
 
@@ -90,7 +114,7 @@ You can also set daily, weekly, or monthly puzzle goals.
 ```yaml
 services:
   app:
-    image: ghcr.io/pvttwinkle/chessstack:latest
+    image: ghcr.io/mio2611/chessstack:latest
     container_name: chessstack-app
     restart: unless-stopped
     ports:
@@ -101,6 +125,7 @@ services:
       - DEFAULT_USERNAME=admin
       - DEFAULT_PASSWORD=changeme
       - REGISTRATION_MODE=invite
+      - BODY_SIZE_LIMIT=10485760 # 10 MB, for large PGN imports
     depends_on:
       postgres:
         condition: service_healthy
@@ -118,6 +143,8 @@ services:
       POSTGRES_DB: chessstack
       POSTGRES_USER: chessstack
       POSTGRES_PASSWORD: chessstack_secret
+    ports:
+      - '127.0.0.1:5432:5432' # local access only, used by the import scripts
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -128,6 +155,9 @@ services:
 volumes:
   pgdata:
 ```
+
+The `latest` image is built from the most recent version tag, so it may not include
+the newest changes on `main`.
 
 **2. Start the app:**
 
@@ -164,6 +194,23 @@ entirely.
 
 ---
 
+## Importing endgame positions
+
+The endgame module starts empty. Import the positions once, from a clone of this
+repository, with the stack running:
+
+```bash
+pip install requests psycopg2-binary
+DATABASE_URL=postgresql://chessstack:chessstack_secret@localhost:5432/chessstack \
+  python scripts/endgame-import.py
+```
+
+Add `--verify` to check each position against the Lichess tablebase. This is much
+slower. The positions come from
+[chessendgametraining](https://github.com/supertorpe/chessendgametraining) (GPL-3.0).
+
+---
+
 ## Configuration
 
 | Variable                       | Required  | Description                                                                                                                           |
@@ -175,6 +222,7 @@ entirely.
 | `STOCKFISH_BIN`                | No        | Path to the Stockfish binary. Default: `/usr/games/stockfish` (pre-installed in the Docker image).                                    |
 | `REGISTRATION_MODE`            | No        | `invite` (admin creates users) or `open` (anyone can register at `/register`). Default: `invite`.                                     |
 | `GAME_IMPORT_INTERVAL_MINUTES` | No        | How often (in minutes) the app syncs games from Lichess & Chess.com for review. `0` = manual only. Default: `0`.                      |
+| `BODY_SIZE_LIMIT`              | No        | Maximum request size in bytes. The default (512 kB) is too small for large PGN imports.                                               |
 
 ---
 
@@ -190,15 +238,20 @@ docker compose pull && docker compose up -d
 
 Your data lives in the PostgreSQL container's named volume (`pgdata`).
 
-```bash
-# Back up
-docker exec chessstack-postgres pg_dump -U chessstack chessstack > backup.sql
+Back up:
 
-# Restore
-docker compose down
-docker volume rm chessstack_pgdata
+```bash
+docker exec chessstack-postgres pg_dump -U chessstack chessstack > backup.sql
+```
+
+Restore into an empty database, **before** the app starts. The first command
+permanently deletes the current database, so check your backup file first.
+
+```bash
+docker compose down -v
+docker compose up -d --wait postgres
+docker exec -i chessstack-postgres psql -U chessstack -v ON_ERROR_STOP=1 chessstack < backup.sql
 docker compose up -d
-docker exec -i chessstack-postgres psql -U chessstack chessstack < backup.sql
 ```
 
 ---
@@ -254,6 +307,8 @@ Chessstack uses data from the following open-source projects:
 - **[Lichess Open Database](https://database.lichess.org/)** - Player game data (CC0)
 - **[PGN Mentor](https://www.pgnmentor.com/)** - Classic player game archives
 - **[Lichess](https://github.com/lichess-org/lila)** - Sound assets (AGPL v3+)
+- **[Lichess Tablebase](https://tablebase.lichess.ovh)** - Endgame validation
+- **[chessendgametraining](https://github.com/supertorpe/chessendgametraining)** - Endgame positions (GPL-3.0)
 
 See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for full attribution and license details.
 
