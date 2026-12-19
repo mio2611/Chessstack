@@ -94,7 +94,7 @@ export interface EvalResult {
 	bestMoveSan: string | null;
 	/** Highest depth actually reached before the search ended. */
 	depthReached: number;
-	/** True if depthReached >= TARGET_DEPTH. False if the watchdog fired first. */
+	/** True if depthReached reached the requested depth (TARGET_DEPTH by default). False if the watchdog fired first. */
 	completed: boolean;
 	/** Only set by evaluatePositionBackground: the search was stopped on purpose (preempted or cancelled), not by the watchdog. */
 	interrupted?: boolean;
@@ -416,9 +416,10 @@ function uciToSan(fen: string, uciMove: string): string | null {
 }
 
 /**
- * Evaluate a single FEN at TARGET_DEPTH (fixed, no time cap). Calls run
- * one at a time on a single persistent worker — concurrent calls queue up
- * rather than fighting over the engine.
+ * Evaluate a single FEN at `depth` (TARGET_DEPTH unless a caller asks for a
+ * shallower search; no time cap). Calls run one at a time on a single
+ * persistent worker — concurrent calls queue up rather than fighting over
+ * the engine. `completed` in the result is relative to the requested depth.
  *
  * If the engine goes silent DURING the search (WATCHDOG_MS), it is sent
  * "stop" (so it does not keep burning CPU on an abandoned search), marked
@@ -430,9 +431,10 @@ function uciToSan(fen: string, uciMove: string): string | null {
  */
 export function evaluatePosition(
 	fen: string,
-	onProgress?: (p: EvalProgress) => void
+	onProgress?: (p: EvalProgress) => void,
+	depth: number = TARGET_DEPTH
 ): Promise<EvalResult> {
-	return evaluatePositionInternal(fen, onProgress, null);
+	return evaluatePositionInternal(fen, onProgress, null, depth);
 }
 
 /**
@@ -454,7 +456,8 @@ export function evaluatePositionBackground(
 function evaluatePositionInternal(
 	fen: string,
 	onProgress: ((p: EvalProgress) => void) | undefined,
-	isCancelled: (() => boolean) | null
+	isCancelled: (() => boolean) | null,
+	depth: number = TARGET_DEPTH
 ): Promise<EvalResult> {
 	const background = isCancelled !== null;
 	// See backgroundEpoch: captured now, at call time.
@@ -500,7 +503,7 @@ function evaluatePositionInternal(
 		try {
 			await resetForNewSearch(w, 1);
 			w.postMessage(`position fen ${fen}`);
-			w.postMessage(`go depth ${TARGET_DEPTH}`);
+			w.postMessage(`go depth ${depth}`);
 			searching = true;
 			// A stop requested while we were still in resetForNewSearch was
 			// ignored by the engine (nothing was searching yet): repeat it.
@@ -534,7 +537,7 @@ function evaluatePositionInternal(
 
 			const bestMoveUci = BESTMOVE_RE.exec(bestmoveLine)?.[1] ?? null;
 
-			const completed = depthReached >= TARGET_DEPTH;
+			const completed = depthReached >= depth;
 			return {
 				evalCp,
 				evalMate,
