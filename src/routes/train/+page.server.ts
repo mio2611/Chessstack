@@ -34,14 +34,12 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 			.select({ trainerRating: userSettings.trainerRating })
 			.from(userSettings)
 			.where(eq(userSettings.userId, userId)),
-		// Load repertoire moves only when needed for path reconstruction
-		// (repertoire has a custom startFen). Skipped for the common case.
-		activeRep.startFen
-			? db
-					.select({ fromFen: userMove.fromFen, toFen: userMove.toFen, san: userMove.san })
-					.from(userMove)
-					.where(and(eq(userMove.userId, userId), eq(userMove.repertoireId, activeRepertoireId)))
-			: Promise.resolve([])
+		// Repertoire moves: path reconstruction (custom startFen) and the Maia
+		// source's "move is in the repertoire" exemption on the client.
+		db
+			.select({ fromFen: userMove.fromFen, toFen: userMove.toFen, san: userMove.san })
+			.from(userMove)
+			.where(and(eq(userMove.userId, userId), eq(userMove.repertoireId, activeRepertoireId)))
 	]);
 
 	return {

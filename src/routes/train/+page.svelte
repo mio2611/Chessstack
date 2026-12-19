@@ -2,7 +2,16 @@
 	Opening Trainer — /train
 	────────────────────────
 	Practice openings against a computer that plays moves weighted by real game
-	statistics from the Lichess open database or masters database.
+	statistics from the Lichess open database or masters database, or sampled
+	from Maia (client side, for lines deeper than the databases cover).
+
+	MAIA SOURCE
+	───────────
+	Moves come from maia3-js in the browser. The session ends when a player move
+	OUTSIDE the repertoire loses at least MAIA_BLUNDER_THRESHOLD_CP (client
+	Stockfish, reduced depth, before/after the move). Moves that are an edge of
+	the active repertoire are never checked. Maia sessions are unrated and do
+	not call /api/train/evaluate.
 
 	PHASE STATE MACHINE
 	───────────────────
@@ -24,6 +33,20 @@
 	import { initSounds, setSoundEnabled, playMove, playCapture } from '#lib/sounds.js';
 	import type { TrainerEvalResult } from '#lib/trainer.js';
 	import { RATING_BRACKETS, bracketForRating } from '#lib/ratings.js';
+	import { evaluatePosition } from '#lib/client/stockfish.js';
+	import { preloadMaia, predictMoves, MaiaUnavailableError } from '#lib/client/maia.js';
+	import {
+		MAIA_BLUNDER_THRESHOLD_CP,
+		MAIA_CHECK_DEPTH,
+		MAIA_DEFAULT_SELF_ELO,
+		MAIA_ELO_OPTIONS,
+		buildRepertoireEdges,
+		evalLossCp,
+		evalToCp,
+		formatCp,
+		repertoireEdgeKey,
+		sampleMaiaMove
+	} from '#lib/client/trainMaia.js';
 
 	type Phase = 'setup' | 'playing' | 'ended';
 
@@ -42,7 +65,9 @@
 	let phase = $state<Phase>('setup');
 
 	// Setup configuration
-	let moveSource = $state<'PLAYERS' | 'MASTERS'>('PLAYERS');
+	let moveSource = $state<'PLAYERS' | 'MASTERS' | 'MAIA'>('PLAYERS');
+	let maiaElo = $state<number>(MAIA_DEFAULT_SELF_ELO);
+	let maiaBlunderCheck = $state(true);
 	let depthLimit = $state(0); // 0 = no limit
 	let rated = $state(true);
 	let setupMode = $state<'repertoire' | 'custom' | 'saved'>('repertoire');
@@ -80,6 +105,15 @@
 	let moveCount = $state(0); // total half-moves played by both sides during interactive phase
 	let leadInLength = $state(0); // half-moves replayed before interactive play
 	let endReason = $state('');
+
+	// Maia source: blunder check in progress, and a notice when it was skipped
+	// (engine unavailable). gameToken is bumped on every start so a late
+	// result from an abandoned game is ignored; it is not rendered.
+	let checkingMove = $state(false);
+	let checkNotice = $state('');
+	let gameToken = 0;
+	let repertoireEdges: ReadonlySet<string> | null = null;
+	let checkUnavailable = false; // engine failed once: stop trying for this game
 
 	// Sound
 	// eslint-disable-next-line svelte/prefer-writable-derived
@@ -176,10 +210,26 @@
 
 	// ── Sound ───────────────────────────────────────────────────────────────────
 
+	const MAIA_CHECK_STORAGE_KEY = 'chessstack:train:maia-blunder-check';
+
 	onMount(() => {
 		initSounds();
 		setSoundEnabled(soundEnabled);
+		try {
+			if (localStorage.getItem(MAIA_CHECK_STORAGE_KEY) === 'off') maiaBlunderCheck = false;
+		} catch {
+			// Storage unavailable: keep the default (check on)
+		}
 	});
+
+	function setMaiaBlunderCheck(on: boolean) {
+		maiaBlunderCheck = on;
+		try {
+			localStorage.setItem(MAIA_CHECK_STORAGE_KEY, on ? 'on' : 'off');
+		} catch {
+			// Non-critical
+		}
+	}
 
 	function toggleSound() {
 		soundEnabled = !soundEnabled;
@@ -317,7 +367,11 @@
 		// Set PGN headers so the game is identifiable in review
 		const username = data.user?.username ?? 'Player';
 		const bracketLabel =
-			moveSource === 'PLAYERS' ? ` (${RATING_BRACKETS[selectedBracket].label})` : ' (Masters)';
+			moveSource === 'PLAYERS'
+				? ` (${RATING_BRACKETS[selectedBracket].label})`
+				: moveSource === 'MAIA'
+					? ` (Maia ${maiaElo})`
+					: ' (Masters)';
 		const now = new Date();
 		const dateStr = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, '0')}.${String(now.getDate()).padStart(2, '0')}`;
 
@@ -353,6 +407,11 @@
 		endReason = '';
 		evalResult = null;
 		evaluating = false;
+		checkingMove = false;
+		checkNotice = '';
+		gameToken++;
+		checkUnavailable = false;
+		repertoireEdges = moveSource === 'MAIA' ? buildRepertoireEdges(data.repertoireMoves) : null;
 		boardKey++;
 		phase = 'playing';
 
@@ -369,6 +428,7 @@
 		if (phase !== 'playing' || !isUserTurn) return;
 
 		// Record the move on the persistent Chess instance (preserves PGN history)
+		const fenBefore = currentFen;
 		const moveResult = gameChess.move(san);
 		if (!moveResult) return; // shouldn't happen (Chessground validated), but don't crash
 		gameMoves = [...gameMoves, { san, fen: newFen, from, to }];
@@ -384,8 +444,67 @@
 		// Check end conditions
 		if (checkEndConditions()) return;
 
+		// Maia source: judge the move first, then let the computer reply
+		if (moveSource === 'MAIA') {
+			void continueAfterUserMove(fenBefore, newFen, san);
+			return;
+		}
+
 		// Computer's turn
 		fetchComputerMove();
+	}
+
+	// ── Maia: blunder check on the player's move ────────────────────────────────
+
+	async function continueAfterUserMove(fenBefore: string, fenAfter: string, san: string) {
+		const inRepertoire = repertoireEdges?.has(repertoireEdgeKey(fenBefore, fenAfter)) ?? false;
+		if (maiaBlunderCheck && !checkUnavailable && !inRepertoire) {
+			const keepGoing = await checkUserMove(fenBefore, fenAfter, san);
+			if (!keepGoing) return;
+		}
+		fetchComputerMove();
+	}
+
+	/**
+	 * Evaluates the position before and after the player's move (client
+	 * Stockfish, MAIA_CHECK_DEPTH). Returns false when the session ended (the
+	 * move lost too much, or the game was stopped/replaced meanwhile). An
+	 * unusable engine never ends the session: the check is skipped, with a
+	 * notice.
+	 */
+	async function checkUserMove(fenBefore: string, fenAfter: string, san: string): Promise<boolean> {
+		const token = gameToken;
+		checkingMove = true;
+		try {
+			const before = await evaluatePosition(fenBefore, undefined, MAIA_CHECK_DEPTH);
+			const after = await evaluatePosition(fenAfter, undefined, MAIA_CHECK_DEPTH);
+			if (token !== gameToken || phase !== 'playing') return false;
+
+			if (!before.completed || !after.completed) {
+				checkNotice = 'Stockfish did not finish in time: the blunder check was skipped for a move.';
+				return true;
+			}
+			const loss = evalLossCp(before, after);
+			if (loss !== null && loss >= MAIA_BLUNDER_THRESHOLD_CP) {
+				const cpBefore = evalToCp(before);
+				const cpAfter = evalToCp(after);
+				const shown =
+					cpBefore !== null && cpAfter !== null
+						? ` (${formatCp(cpBefore)} to ${formatCp(-cpAfter)})`
+						: '';
+				endReason = `${san} is outside your repertoire and loses ${loss} cp${shown}.`;
+				endGame();
+				return false;
+			}
+			return true;
+		} catch {
+			if (token !== gameToken || phase !== 'playing') return false;
+			checkNotice = 'Stockfish is unavailable: the blunder check is off for this session.';
+			checkUnavailable = true;
+			return true;
+		} finally {
+			if (token === gameToken) checkingMove = false;
+		}
 	}
 
 	// ── Computer move ───────────────────────────────────────────────────────────
@@ -393,30 +512,41 @@
 	async function fetchComputerMove() {
 		waitingForComputer = true;
 
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive one-shot usage
-		const params = new URLSearchParams({
-			fen: currentFen,
-			source: moveSource.toLowerCase()
-		});
-		if (moveSource === 'PLAYERS') {
-			params.set('rating', String(selectedBracket));
-		}
+		const token = gameToken;
 
 		try {
-			const res = await fetch(`/api/train/computer-move?${params}`);
-			const result = await res.json();
+			let computerSan: string;
 
-			if (result.noMoves) {
-				endReason = 'The database has no more moves for this position.';
-				endGame();
-				return;
+			if (moveSource === 'MAIA') {
+				computerSan = await pickMaiaMove();
+				// The game may have been stopped or replaced while Maia was thinking
+				if (token !== gameToken || phase !== 'playing') return;
+			} else {
+				// eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive one-shot usage
+				const params = new URLSearchParams({
+					fen: currentFen,
+					source: moveSource.toLowerCase()
+				});
+				if (moveSource === 'PLAYERS') {
+					params.set('rating', String(selectedBracket));
+				}
+
+				const res = await fetch(`/api/train/computer-move?${params}`);
+				const result = await res.json();
+
+				if (result.noMoves) {
+					endReason = 'The database has no more moves for this position.';
+					endGame();
+					return;
+				}
+				computerSan = result.san;
 			}
 
 			// Brief delay for natural feel
 			await new Promise((r) => setTimeout(r, data.settings?.playbackSpeed ?? 500));
 
 			// Apply the computer's move on the persistent Chess instance
-			const moveResult = gameChess.move(result.san);
+			const moveResult = gameChess.move(computerSan);
 			if (!moveResult) {
 				// Shouldn't happen, but fall back gracefully
 				endReason = 'Computer returned an invalid move.';
@@ -427,7 +557,7 @@
 			const newFen = gameChess.fen();
 			gameMoves = [
 				...gameMoves,
-				{ san: result.san, fen: newFen, from: moveResult.from, to: moveResult.to }
+				{ san: computerSan, fen: newFen, from: moveResult.from, to: moveResult.to }
 			];
 			currentFen = newFen;
 			lastMove = [moveResult.from, moveResult.to] as [string, string];
@@ -441,12 +571,44 @@
 
 			// Check end conditions after computer's move
 			checkEndConditions();
-		} catch {
-			endReason = 'Failed to fetch computer move.';
+		} catch (err) {
+			if (moveSource === 'MAIA') {
+				endReason =
+					err instanceof MaiaUnavailableError
+						? `Maia is unavailable (${err.reason}).`
+						: 'Maia returned a move that could not be played.';
+			} else {
+				endReason = 'Failed to fetch computer move.';
+			}
 			endGame();
 		} finally {
 			waitingForComputer = false;
 		}
+	}
+
+	/**
+	 * One Maia move for the current position, as SAN. Throws
+	 * MaiaUnavailableError if the model is unusable, or an Error if Maia
+	 * answers with a move that is not legal here.
+	 */
+	async function pickMaiaMove(): Promise<string> {
+		// Positions before this one (lead-in included), as Maia 3 expects
+		const priorFens = gameChess
+			.history({ verbose: true })
+			.slice(-8)
+			.map((m) => m.before);
+		const prediction = await predictMoves({ fen: currentFen, selfElo: maiaElo, priorFens });
+		const pick = sampleMaiaMove(prediction.moves);
+		if (!pick) throw new Error('Maia returned no move');
+
+		const from = pick.uci.slice(0, 2);
+		const to = pick.uci.slice(2, 4);
+		const promotion = pick.uci.length > 4 ? pick.uci.slice(4) : undefined;
+		const legal = gameChess
+			.moves({ verbose: true })
+			.find((m) => m.from === from && m.to === to && m.promotion === promotion);
+		if (!legal) throw new Error(`Maia returned an illegal move: ${pick.uci}`);
+		return legal.san;
 	}
 
 	// ── End condition checks ────────────────────────────────────────────────────
@@ -497,6 +659,12 @@
 			gameChess.header('Result', '1/2-1/2');
 		} else {
 			gameChess.header('Result', '*');
+		}
+
+		// Maia sessions are unrated and not recorded: no server evaluation.
+		if (moveSource === 'MAIA') {
+			evaluating = false;
+			return;
 		}
 
 		// Count only the user's half-moves. gameMoves only contains moves made
@@ -614,7 +782,9 @@
 					/>
 				{/key}
 
-				{#if phase === 'playing' && waitingForComputer}
+				{#if phase === 'playing' && checkingMove}
+					<div class="autoplay-badge">Checking your move...</div>
+				{:else if phase === 'playing' && waitingForComputer}
 					<div class="autoplay-badge">Thinking...</div>
 				{/if}
 			</div>
@@ -795,6 +965,16 @@
 					>
 						Masters
 					</button>
+					<button
+						class="tab-btn"
+						class:active={moveSource === 'MAIA'}
+						onclick={() => {
+							moveSource = 'MAIA';
+							preloadMaia();
+						}}
+					>
+						Maia
+					</button>
 				</div>
 				{#if moveSource === 'PLAYERS'}
 					<div class="bracket-row">
@@ -808,6 +988,33 @@
 					<p class="setup-desc">
 						Computer plays moves from Lichess games in the {RATING_BRACKETS[selectedBracket].label} rating
 						range.
+					</p>
+				{:else if moveSource === 'MAIA'}
+					<div class="bracket-row">
+						<label class="bracket-label" for="maia-elo-select">Maia Elo</label>
+						<select id="maia-elo-select" class="bracket-select" bind:value={maiaElo}>
+							{#each MAIA_ELO_OPTIONS as elo (elo)}
+								<option value={elo}>{elo}</option>
+							{/each}
+						</select>
+					</div>
+					<p class="setup-desc">
+						Computer plays moves sampled from Maia, a neural network that imitates human players of
+						the chosen Elo, so lines can go deeper than the databases. It runs in your browser: the
+						first move may take a moment while the model loads.
+					</p>
+					<label class="check-row">
+						<input
+							type="checkbox"
+							checked={maiaBlunderCheck}
+							onchange={(e) => setMaiaBlunderCheck((e.target as HTMLInputElement).checked)}
+						/>
+						Stop on a losing move outside my repertoire
+					</label>
+					<p class="setup-desc">
+						Ends the session when a move outside your repertoire loses at least {MAIA_BLUNDER_THRESHOLD_CP}
+						cp (Stockfish depth {MAIA_CHECK_DEPTH} in your browser, two evaluations per move). Moves in
+						your repertoire are never checked. Turn it off on a slow device.
 					</p>
 				{:else}
 					<p class="setup-desc">Computer plays moves from master-level games (2500+ ELO).</p>
@@ -830,26 +1037,32 @@
 
 			<div class="section">
 				<div class="section-label">Session Type</div>
-				<div class="tab-row">
-					<button
-						class="tab-btn"
-						class:active={rated}
-						onclick={() => {
-							rated = true;
-						}}
-					>
-						Rated
-					</button>
-					<button
-						class="tab-btn"
-						class:active={!rated}
-						onclick={() => {
-							rated = false;
-						}}
-					>
-						Unrated
-					</button>
-				</div>
+				{#if moveSource === 'MAIA'}
+					<p class="setup-desc">
+						Maia sessions are unrated and not saved to your training history.
+					</p>
+				{:else}
+					<div class="tab-row">
+						<button
+							class="tab-btn"
+							class:active={rated}
+							onclick={() => {
+								rated = true;
+							}}
+						>
+							Rated
+						</button>
+						<button
+							class="tab-btn"
+							class:active={!rated}
+							onclick={() => {
+								rated = false;
+							}}
+						>
+							Unrated
+						</button>
+					</div>
+				{/if}
 			</div>
 
 			<button class="btn btn-primary btn-start" onclick={startTraining}> Start Training </button>
@@ -873,7 +1086,9 @@
 
 			<div class="turn-indicator" class:user-turn={isUserTurn && !waitingForComputer}>
 				<span class="turn-dot"></span>
-				{#if waitingForComputer}
+				{#if checkingMove}
+					Checking your move...
+				{:else if waitingForComputer}
 					Computer is thinking...
 				{:else if isUserTurn}
 					Your move
@@ -881,6 +1096,10 @@
 					Computer's turn
 				{/if}
 			</div>
+
+			{#if checkNotice}
+				<p class="setup-desc">{checkNotice}</p>
+			{/if}
 
 			{#if depthLimit > 0}
 				<div class="progress-section">
@@ -950,6 +1169,17 @@
 						</div>
 					{/if}
 
+					<div class="eval-row">
+						<span class="eval-label">Moves Played</span>
+						<span class="eval-value">{Math.floor(moveCount / 2)}</span>
+					</div>
+				</div>
+			{:else if moveSource === 'MAIA'}
+				<div class="eval-card">
+					<div class="eval-row">
+						<span class="eval-label">Rating</span>
+						<span class="eval-value eval-unrated">Unrated session (Maia)</span>
+					</div>
 					<div class="eval-row">
 						<span class="eval-label">Moves Played</span>
 						<span class="eval-value">{Math.floor(moveCount / 2)}</span>
@@ -1592,6 +1822,15 @@
 		color: var(--color-text);
 		font-size: 0.82rem;
 		font-family: var(--font-body);
+		cursor: pointer;
+	}
+
+	.check-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		font-size: 0.82rem;
+		color: var(--color-text);
 		cursor: pointer;
 	}
 
