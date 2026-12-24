@@ -159,21 +159,36 @@
 		return moverColor === ownColor;
 	}
 
-	function getCardState(node: LaidOutNode): CardState | undefined {
-		if (node.fromKey === null || node.pathSans.length === 0) return undefined;
-		const san = node.pathSans[node.pathSans.length - 1];
-		return cardStateByKey.get(cardStateKey(node.fromKey, san));
+	// A transposition node has several incoming edges, and each of the user's
+	// incoming moves has its own card: all of them must be considered, not only
+	// the one on the representative path.
+	const incomingByKey = $derived.by(() => {
+		const map = new SvelteMap<string, LaidOutEdge[]>();
+		for (const e of layout.edges) {
+			(map.get(e.toKey) ?? map.set(e.toKey, []).get(e.toKey)!).push(e);
+		}
+		return map;
+	});
+
+	function getCardStates(node: LaidOutNode): (CardState | undefined)[] {
+		if (node.pathSans.length === 0) return []; // root
+		return (incomingByKey.get(node.fenKey) ?? []).map((e) =>
+			cardStateByKey.get(cardStateKey(e.fromKey, e.san))
+		);
 	}
 
+	// Mature only if every incoming card is mature.
 	function isMature(node: LaidOutNode): boolean {
-		const cs = getCardState(node);
-		return !!cs && isMatureCard(cs.state, cs.scheduledDays);
+		const cards = getCardStates(node);
+		return (
+			cards.length > 0 && cards.every((cs) => !!cs && isMatureCard(cs.state, cs.scheduledDays))
+		);
 	}
 
-	// Shared with the /stats snapshots so the red dots and the chart never drift.
+	// Struggling as soon as one incoming card is. Same per-card rule as the /stats
+	// snapshots. A node with several struggling cards still shows a single dot.
 	function isStruggling(node: LaidOutNode): boolean {
-		const cs = getCardState(node);
-		return !!cs && isStrugglingCard(cs);
+		return getCardStates(node).some((cs) => !!cs && isStrugglingCard(cs));
 	}
 
 	// ── Mastery zones ───────────────────────────────────────────────────────
