@@ -44,6 +44,18 @@ export function computeStats(
 	return out;
 }
 
+/** Number of variations a move carries: its leaves, or itself if it ends one. */
+export function weight(n: TreeNode, stats: Record<string, Stats>): number {
+	if (n.children.length > 0) return stats[nodeId(n)].leaves;
+	return n.isTransposition ? 0 : 1;
+}
+
+/** Heaviest branch first, in place. Ties keep the order of creation. */
+export function sortByWeight(nodes: TreeNode[], stats: Record<string, Stats>): void {
+	nodes.sort((a, b) => weight(b, stats) - weight(a, stats));
+	for (const n of nodes) sortByWeight(n.children, stats);
+}
+
 /** One row per visible variation; a parent sits on the row of its first child. */
 export function layoutTree(roots: TreeNode[], isOpen: (id: string, depth: number) => boolean) {
 	const placed: Placed[] = [];
