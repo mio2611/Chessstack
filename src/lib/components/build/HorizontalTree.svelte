@@ -92,6 +92,24 @@
 		});
 	});
 
+	/**
+	 * Back to the whole repertoire, with the cursor in the middle of the view.
+	 * The position comes from the layout, not from measuring the DOM.
+	 */
+	async function showFullTree(): Promise<void> {
+		centerId = null;
+		const cursor = all.find((n) => nodeId(n) === cursorId);
+		if (!cursor) return;
+		reveal(cursor);
+		await tick();
+		const p = view.placed.find((q) => q.id === cursorId);
+		if (!p || !box) return;
+		box.scrollTo({
+			left: (p.depth - 1) * COL + NODE_W / 2 - box.clientWidth / 2,
+			top: p.row * ROW + 16 - box.clientHeight / 2
+		});
+	}
+
 	function select(n: TreeNode): void {
 		onPreviewFen(null);
 		reveal(n);
@@ -127,7 +145,7 @@
 		<button onclick={nextStruggle} disabled={total === 0}>Next trouble spot ({total})</button>
 		<button onclick={() => (centerId = cursorId)} disabled={!cursorId}>Center here</button>
 		{#if center}
-			<button onclick={() => (centerId = null)}>Full tree</button>
+			<button onclick={showFullTree}>Full tree</button>
 			<span>{center.pathSans.join(' ')}</span>
 		{/if}
 	</div>
