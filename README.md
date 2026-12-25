@@ -46,6 +46,8 @@ shows candidate moves from multiple sources to help you choose your lines:
 You can annotate any move with notes, bulk-import variations from PGN files, and
 export your full repertoire as PGN. A graph view shows the repertoire as a network
 of positions, with markers for mature and struggling cards.
+A horizontal tree view (Graph / Tree toggle) lists variations left to right, with
+collapsible branches, leaf and trouble-spot counts and links between transpositions.
 
 ### Training
 

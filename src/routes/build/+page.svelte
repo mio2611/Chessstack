@@ -37,6 +37,7 @@
 	import OpeningName from '#lib/components/OpeningName.svelte';
 	import MoveList from '#lib/components/build/MoveList.svelte';
 	import GraphView from '#lib/components/build/GraphView.svelte';
+	import HorizontalTree from '#lib/components/build/HorizontalTree.svelte';
 	import AnnotationModal from '#lib/components/build/AnnotationModal.svelte';
 	import ImportPgnModal from '#lib/components/build/ImportPgnModal.svelte';
 	import { createBuildState, STARTING_FEN } from '#lib/components/build/buildState.svelte.js';
@@ -51,6 +52,8 @@
 	import type { Key } from '@lichess-org/chessground/types';
 	import { tutorialStep } from '#lib/stores/tutorial.js';
 
+	// Graph stays the default until the tree view has been validated in use.
+	let repertoireView = $state<'graph' | 'tree'>('graph');
 	let importOpen = $state(false);
 	let exporting = $state(false);
 	let exportDropdown = $state(false);
@@ -353,15 +356,44 @@
 <div class="page">
 	<!-- ── Graph column ─────────────────────────────────────────────────────── -->
 	<div class="graph-col">
-		<GraphView
-			moves={s.moves}
-			currentFen={s.currentFen}
-			startFen={s.startFen}
-			repertoireColor={data.repertoire.color as 'WHITE' | 'BLACK'}
-			cardStates={data.cardStates}
-			onNavigateToLine={s.navigateToLine}
-			onPreviewFen={(fen) => (previewFen = fen)}
-		/>
+		<div class="view-toggle" role="group" aria-label="Repertoire view">
+			<button aria-pressed={repertoireView === 'graph'} onclick={() => (repertoireView = 'graph')}>
+				Graph
+			</button>
+			<button
+				aria-pressed={repertoireView === 'tree'}
+				onclick={() => {
+					previewFen = null;
+					repertoireView = 'tree';
+				}}
+			>
+				Tree
+			</button>
+		</div>
+		<div class="view-body">
+			{#if repertoireView === 'graph'}
+				<GraphView
+					moves={s.moves}
+					currentFen={s.currentFen}
+					startFen={s.startFen}
+					repertoireColor={data.repertoire.color as 'WHITE' | 'BLACK'}
+					cardStates={data.cardStates}
+					onNavigateToLine={s.navigateToLine}
+					onPreviewFen={(fen) => (previewFen = fen)}
+				/>
+			{:else}
+				{#key data.repertoire.id}
+					<HorizontalTree
+						moves={s.moves}
+						currentFen={s.currentFen}
+						startFen={s.startFen}
+						cardStates={data.cardStates}
+						onNavigateToLine={s.navigateToLine}
+						onPreviewFen={(fen) => (previewFen = fen)}
+					/>
+				{/key}
+			{/if}
+		</div>
 	</div>
 
 	<!-- ── Sidebar ──────────────────────────────────────────────────────────── -->
@@ -862,6 +894,35 @@
 		height: 50vh;
 		min-height: 320px;
 		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.view-body {
+		flex: 1;
+		min-height: 0;
+	}
+
+	.view-toggle {
+		display: flex;
+		gap: var(--space-1, 4px);
+	}
+
+	.view-toggle button {
+		font: inherit;
+		font-size: 12px;
+		cursor: pointer;
+		color: var(--color-text-muted);
+		background: none;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		padding: 2px 10px;
+	}
+
+	.view-toggle button[aria-pressed='true'] {
+		color: var(--color-accent);
+		border-color: var(--color-accent);
 	}
 
 	.board-inner {
