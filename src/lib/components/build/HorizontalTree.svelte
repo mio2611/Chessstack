@@ -8,7 +8,14 @@
 	import type { TreeNode } from './MoveTreeLine.svelte';
 	import type { RepertoireMove } from './buildState.svelte';
 	import { buildMoveTree, buildNodeIndex } from './moveTreeBuilder';
-	import { computeStats, layoutTree, nodeId, preorder, type Placed } from './horizontalTreeLayout';
+	import {
+		computeStats,
+		layoutTree,
+		nodeId,
+		preorder,
+		sortByWeight,
+		weight
+	} from './horizontalTreeLayout';
 
 	interface Card {
 		fromFen: string;
@@ -28,23 +35,32 @@
 	let { moves, currentFen, startFen, cardStates, onNavigateToLine, onPreviewFen }: Props = $props();
 
 	const DEFAULT_DEPTH = 6;
-	const COL = 112;
-	const ROW = 40;
-	const NODE_W = 88;
+	const COL = 128;
+	const ROW = 50;
+	const HEAD = 24;
+	const NODE_W = 104;
 
 	const overrides = new SvelteMap<string, boolean>();
 	let centerId = $state<string | null>(null);
 	let cursorId = $state<string | null>(null);
 	let box: HTMLDivElement | undefined = $state();
 
-	const roots = $derived(buildMoveTree(moves, startFen));
-	const all = $derived(preorder(roots));
-	const byFen = $derived(buildNodeIndex(roots));
+	const tree = $derived.by(() => {
+		const roots = buildMoveTree(moves, startFen);
+		// Indexed before sorting: the index must point at the node that owns a
+		// position, not at a transposition that now comes first.
+		return { roots, byFen: buildNodeIndex(roots) };
+	});
 	const struggleKeys = $derived(
 		new Set(cardStates.filter(isStrugglingCard).map((c) => `${fenKey(c.fromFen)}|${c.san}`))
 	);
 	const struggles = (n: TreeNode) => struggleKeys.has(`${fenKey(n.fromFen)}|${n.san}`);
-	const stats = $derived(computeStats(roots, struggles));
+	const stats = $derived(computeStats(tree.roots, struggles));
+	const roots = $derived.by(() => {
+		sortByWeight(tree.roots, stats);
+		return [...tree.roots];
+	});
+	const all = $derived(preorder(roots));
 	const center = $derived(all.find((n) => nodeId(n) === centerId));
 	const shown = $derived(center ? [center] : roots);
 	const view = $derived(
@@ -55,13 +71,28 @@
 			.filter((p) => p.parent)
 			.map((p) => {
 				const x = (p.depth - 1) * COL;
-				const y = p.row * ROW + 16;
-				const py = p.parent!.row * ROW + 16;
+				const y = p.row * ROW + 22;
+				const py = p.parent!.row * ROW + 22;
 				const mid = x - (COL - NODE_W) / 2;
 				return `M${x - (COL - NODE_W)} ${py}H${mid}V${y}H${x}`;
 			})
 			.join('')
 	);
+
+	// Ply of each visible column, for the headers.
+	const columns = $derived(
+		Array.from({ length: view.depthMax }, (_, i) => (view.placed[0]?.node.ply ?? 1) + i)
+	);
+	// Each move's share of the variations among its siblings.
+	const shares = $derived.by(() => {
+		const out: Record<string, number> = {};
+		const groups = [shown, ...view.placed.filter((p) => p.open).map((p) => p.node.children)];
+		for (const group of groups) {
+			const sum = group.reduce((t, n) => t + weight(n, stats), 0);
+			for (const n of group) out[nodeId(n)] = sum ? weight(n, stats) / sum : 0;
+		}
+		return out;
+	});
 
 	function label(n: TreeNode): string {
 		const move = Math.ceil(n.ply / 2);
@@ -86,7 +117,7 @@
 		const key = fenKey(currentFen);
 		untrack(() => {
 			const cursor = all.find((n) => nodeId(n) === cursorId);
-			const target = cursor?.toFenKey === key ? cursor : byFen.get(key);
+			const target = cursor?.toFenKey === key ? cursor : tree.byFen.get(key);
 			if (target) reveal(target);
 			else cursorId = null;
 		});
@@ -117,7 +148,7 @@
 	}
 
 	function follow(n: TreeNode): void {
-		const target = byFen.get(n.toFenKey);
+		const target = tree.byFen.get(n.toFenKey);
 		if (target) {
 			// An explicit jump may leave the centred branch.
 			if (center && !preorder([center]).includes(target)) centerId = null;
@@ -137,7 +168,6 @@
 	}
 
 	const total = $derived((center ? preorder([center]) : all).filter(struggles).length);
-	const collapsed = (p: Placed) => p.node.children.length > 0 && !p.open;
 </script>
 
 <div class="htree">
@@ -154,7 +184,12 @@
 		{#if view.placed.length === 0}
 			<p class="empty">No moves yet. Play a move on the board to start building.</p>
 		{:else}
-			<div class="canvas" style="width:{view.depthMax * COL + 220}px;height:{view.rows * ROW}px">
+			<div class="head" style="width:{view.depthMax * COL + 100}px;height:{HEAD}px">
+				{#each columns as ply (ply)}
+					<span style="width:{COL}px">{Math.ceil(ply / 2)}{ply % 2 === 1 ? '.' : '…'}</span>
+				{/each}
+			</div>
+			<div class="canvas" style="width:{view.depthMax * COL + 100}px;height:{view.rows * ROW}px">
 				<svg width="100%" height="100%" aria-hidden="true"><path d={links} /></svg>
 				{#each view.placed as p (p.id)}
 					{@const s = stats[p.id]}
@@ -168,7 +203,15 @@
 							onmouseenter={() => onPreviewFen(p.node.toFen)}
 							onmouseleave={() => onPreviewFen(null)}
 						>
-							{label(p.node)}{struggles(p.node) ? ' ●' : ''}
+							<span>{label(p.node)}{struggles(p.node) ? ' ●' : ''}</span>
+							{#if p.node.children.length > 0}
+								<small title="Leaves, trouble spots, transpositions below this move">
+									{s.leaves}
+									{#if s.struggling > 0}<b>· {s.struggling} ●</b>{/if}
+									{#if s.transpositions > 0}· {s.transpositions} ↪{/if}
+								</small>
+							{/if}
+							<i style="width:{(shares[p.id] ?? 0) * 100}%" aria-hidden="true"></i>
 						</button>
 						{#if p.node.isTransposition}
 							<button class="link" onclick={() => follow(p.node)}>↪ transposes</button>
@@ -179,14 +222,8 @@
 								aria-label="{p.open ? 'Collapse' : 'Expand'} {label(p.node)}"
 								onclick={() => overrides.set(p.id, !p.open)}
 							>
-								{p.open ? '−' : `▸ ${s.leaves} ${s.leaves === 1 ? 'leaf' : 'leaves'}`}
+								{p.open ? '−' : '▸'}
 							</button>
-						{/if}
-						{#if collapsed(p) && (s.struggling > 0 || s.transpositions > 0)}
-							<span class="counts">
-								{#if s.struggling > 0}<b>{s.struggling} ●</b>{/if}
-								{#if s.transpositions > 0}{s.transpositions} ↪{/if}
-							</span>
 						{/if}
 					</div>
 				{/each}
@@ -229,7 +266,20 @@
 		overflow: auto;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);
-		padding: var(--space-3);
+		padding: 0 var(--space-3) var(--space-3);
+	}
+	.head {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		display: flex;
+		align-items: center;
+		margin-bottom: var(--space-2);
+		background: var(--color-surface);
+		color: var(--color-text-muted);
+	}
+	.head span {
+		flex: none;
 	}
 	.canvas {
 		position: relative;
@@ -248,12 +298,29 @@
 		display: flex;
 		align-items: center;
 		gap: 4px;
-		height: 32px;
+		height: 44px;
 		white-space: nowrap;
 	}
 	.node {
-		height: 30px;
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		height: 44px;
+		overflow: hidden;
 		text-align: left;
+		/* Keeps the sticky column headers from covering the node. */
+		scroll-margin-top: 32px;
+	}
+	.node small {
+		color: var(--color-text-muted);
+	}
+	.node i {
+		position: absolute;
+		left: 0;
+		bottom: 0;
+		height: 3px;
+		background: var(--color-accent);
 	}
 	.node.is-struggling {
 		border-color: var(--color-danger);
@@ -268,7 +335,7 @@
 		padding: 0 4px;
 		color: var(--color-text-muted);
 	}
-	.counts b {
+	small b {
 		color: var(--color-danger);
 	}
 	.empty {
