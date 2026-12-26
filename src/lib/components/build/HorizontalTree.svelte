@@ -14,6 +14,7 @@
 		nodeId,
 		preorder,
 		sortByWeight,
+		type Placed,
 		weight
 	} from './horizontalTreeLayout';
 
@@ -28,17 +29,26 @@
 		moves: RepertoireMove[];
 		currentFen: string;
 		startFen: string | null;
+		repertoireColor: 'WHITE' | 'BLACK';
 		cardStates: Card[];
 		onNavigateToLine: (sans: string[]) => void;
 		onPreviewFen: (fen: string | null) => void;
 	}
-	let { moves, currentFen, startFen, cardStates, onNavigateToLine, onPreviewFen }: Props = $props();
+	let {
+		moves,
+		currentFen,
+		startFen,
+		repertoireColor,
+		cardStates,
+		onNavigateToLine,
+		onPreviewFen
+	}: Props = $props();
 
 	const DEFAULT_DEPTH = 6;
-	const COL = 128;
+	const COL = 156;
 	const ROW = 50;
 	const HEAD = 24;
-	const NODE_W = 104;
+	const NODE_W = 132;
 
 	const overrides = new SvelteMap<string, boolean>();
 	let centerId = $state<string | null>(null);
@@ -83,13 +93,14 @@
 	const columns = $derived(
 		Array.from({ length: view.depthMax }, (_, i) => (view.placed[0]?.node.ply ?? 1) + i)
 	);
-	// Each move's share of the variations among its siblings.
+	// Each move's share of the variations among its siblings. An only move would
+	// always fill its bar, so it gets none.
 	const shares = $derived.by(() => {
 		const out: Record<string, number> = {};
 		const groups = [shown, ...view.placed.filter((p) => p.open).map((p) => p.node.children)];
 		for (const group of groups) {
 			const sum = group.reduce((t, n) => t + weight(n, stats), 0);
-			for (const n of group) out[nodeId(n)] = sum ? weight(n, stats) / sum : 0;
+			for (const n of group) out[nodeId(n)] = sum && group.length > 1 ? weight(n, stats) / sum : 0;
 		}
 		return out;
 	});
@@ -97,6 +108,25 @@
 	function label(n: TreeNode): string {
 		const move = Math.ceil(n.ply / 2);
 		return `${move}${n.ply % 2 === 1 ? '.' : '…'} ${n.san}`;
+	}
+
+	// Same own/opponent distinction as the graph view.
+	const isOwn = (n: TreeNode) => (n.ply % 2 === 1) === (repertoireColor === 'WHITE');
+
+	// An only reply of yours would repeat the counts of the move it answers. Its
+	// own struggle still shows as a dot. The first column keeps its counts.
+	const repeatsParent = (p: Placed) => isOwn(p.node) && p.parent?.node.children.length === 1;
+
+	/** Moves leading to a node, numbered as in a PGN. */
+	function line(n: TreeNode): string {
+		const first = n.ply - n.pathSans.length + 1;
+		return n.pathSans
+			.map((san, i) => {
+				const ply = first + i;
+				if (ply % 2 === 1) return `${Math.ceil(ply / 2)}.${san}`;
+				return i === 0 ? `${ply / 2}…${san}` : san;
+			})
+			.join(' ');
 	}
 
 	/** Open every ancestor of a node, then scroll to it. The root never moves here. */
@@ -176,7 +206,7 @@
 		<button onclick={() => (centerId = cursorId)} disabled={!cursorId}>Center here</button>
 		{#if center}
 			<button onclick={showFullTree}>Full tree</button>
-			<span>{center.pathSans.join(' ')}</span>
+			<span>{line(center)}</span>
 		{/if}
 	</div>
 
@@ -198,17 +228,23 @@
 							class="node"
 							class:is-current={p.id === cursorId}
 							class:is-struggling={struggles(p.node)}
+							class:is-own={isOwn(p.node)}
 							style="width:{NODE_W}px"
 							onclick={() => select(p.node)}
 							onmouseenter={() => onPreviewFen(p.node.toFen)}
 							onmouseleave={() => onPreviewFen(null)}
 						>
-							<span>{label(p.node)}{struggles(p.node) ? ' ●' : ''}</span>
-							{#if p.node.children.length > 0}
+							<span
+								>{label(p.node)}
+								{#if struggles(p.node)}<b>●</b>{/if}</span
+							>
+							{#if p.node.children.length > 0 && !repeatsParent(p)}
 								<small title="Leaves, trouble spots, transpositions below this move">
-									{s.leaves}
-									{#if s.struggling > 0}<b>· {s.struggling} ●</b>{/if}
-									{#if s.transpositions > 0}· {s.transpositions} ↪{/if}
+									{#if s.leaves > 0}{s.leaves} {s.leaves === 1 ? 'leaf' : 'leaves'}{/if}
+									{#if s.struggling > 0}<b>{s.leaves > 0 ? '· ' : ''}{s.struggling} ●</b>{/if}
+									{#if s.transpositions > 0}
+										{s.leaves > 0 || s.struggling > 0 ? '· ' : ''}{s.transpositions} ↪
+									{/if}
 								</small>
 							{/if}
 							<i style="width:{(shares[p.id] ?? 0) * 100}%" aria-hidden="true"></i>
@@ -326,8 +362,29 @@
 		border-color: var(--color-danger);
 		color: var(--color-danger);
 	}
+	/* Own moves are filled, as in the graph; struggle keeps a red border. */
+	.node.is-own {
+		background: var(--color-accent);
+		color: #fff;
+	}
+	.node.is-own small {
+		color: #fff;
+	}
+	.node.is-own i {
+		background: #fff;
+	}
+	.node.is-own b {
+		background: var(--color-surface);
+		border-radius: 3px;
+		padding: 0 3px;
+	}
+	.node.is-own.is-struggling {
+		border: 2px solid var(--color-danger);
+		color: #fff;
+	}
+	/* Same ring as the graph view: an accent ring is lost on a filled move. */
 	.node.is-current {
-		outline: 2px solid var(--color-accent);
+		box-shadow: 0 0 0 3px var(--color-current);
 	}
 	.link {
 		position: relative;
@@ -336,6 +393,9 @@
 		color: var(--color-text-muted);
 	}
 	small b {
+		color: var(--color-danger);
+	}
+	span b {
 		color: var(--color-danger);
 	}
 	.empty {
