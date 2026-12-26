@@ -52,8 +52,8 @@
 	import type { Key } from '@lichess-org/chessground/types';
 	import { tutorialStep } from '#lib/stores/tutorial.js';
 
-	// Graph stays the default until the tree view has been validated in use.
-	let repertoireView = $state<'graph' | 'tree'>('graph');
+	// The graph stays available while the tree view is being validated in use.
+	let repertoireView = $state<'graph' | 'tree'>('tree');
 	let importOpen = $state(false);
 	let exporting = $state(false);
 	let exportDropdown = $state(false);
@@ -389,6 +389,7 @@
 						startFen={s.startFen}
 						repertoireColor={data.repertoire.color as 'WHITE' | 'BLACK'}
 						cardStates={data.cardStates}
+						focusOnLoad={!!data.jumpLine}
 						onNavigateToLine={s.navigateToLine}
 						onPreviewFen={(fen) => (previewFen = fen)}
 					/>
