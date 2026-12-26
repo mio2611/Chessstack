@@ -47,9 +47,11 @@ You can annotate any move with notes, bulk-import variations from PGN files, and
 export your full repertoire as PGN. A graph view shows the repertoire as a network
 of positions, with markers for mature and struggling cards.
 A horizontal tree view (Graph / Tree toggle) lists variations left to right, with
-collapsible branches and links between transpositions. Branches are ordered by their
-number of variations, and each move shows its leaf and trouble-spot counts and its
-share of the variations among its siblings.
+collapsible branches and links between transpositions. Your own moves are filled,
+and the selected move is ringed, as in the graph. Branches are ordered by their
+number of variations. A move with continuations shows its leaf, trouble-spot and
+transposition counts, except your only reply to a move, which would repeat them.
+A move with siblings also shows its share of their variations.
 
 ### Training
 
