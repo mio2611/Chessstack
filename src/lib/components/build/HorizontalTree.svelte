@@ -3,7 +3,7 @@
 	// counts; a transposition is a pointer to the branch that holds the position.
 	import { tick, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { fenKey } from '#lib/fen.js';
+	import { fenKey, STARTING_FEN } from '#lib/fen.js';
 	import { isStrugglingCard } from '#lib/stats-aggregation.js';
 	import type { TreeNode } from './MoveTreeLine.svelte';
 	import type { RepertoireMove } from './buildState.svelte';
@@ -31,6 +31,8 @@
 		startFen: string | null;
 		repertoireColor: 'WHITE' | 'BLACK';
 		cardStates: Card[];
+		/** The page was opened on a line: show the branch around it. */
+		focusOnLoad: boolean;
 		onNavigateToLine: (sans: string[]) => void;
 		onPreviewFen: (fen: string | null) => void;
 	}
@@ -40,6 +42,7 @@
 		startFen,
 		repertoireColor,
 		cardStates,
+		focusOnLoad,
 		onNavigateToLine,
 		onPreviewFen
 	}: Props = $props();
@@ -129,9 +132,26 @@
 			.join(' ');
 	}
 
-	/** Open every ancestor of a node, then scroll to it. The root never moves here. */
+	const isWithin = (n: TreeNode, top: TreeNode) =>
+		n === top || nodeId(n).startsWith(`${nodeId(top)} `);
+
+	/**
+	 * Root of the local view of a node: the first branching at or above its
+	 * parent. null (the full tree) when that reaches the first column.
+	 */
+	function focusId(n: TreeNode): string | null {
+		const above = all.filter((a) => a !== n && isWithin(n, a));
+		const fork = above.findLastIndex((a) => a.children.length > 1);
+		return fork > 0 ? nodeId(above[fork]) : null;
+	}
+
+	/**
+	 * Open every ancestor of a node, then scroll to it. A centred view that does
+	 * not hold the node moves to the branch around it.
+	 */
 	function reveal(n: TreeNode): void {
 		const id = nodeId(n);
+		if (center && !isWithin(n, center)) centerId = focusId(n);
 		for (const a of all) {
 			if (id.startsWith(`${nodeId(a)} `)) overrides.set(nodeId(a), true);
 		}
@@ -141,27 +161,8 @@
 		);
 	}
 
-	// Follow the board. The cursor is kept when it already shows this position, so
-	// that stepping onto a transposition does not jump back to its other branch.
-	$effect(() => {
-		const key = fenKey(currentFen);
-		untrack(() => {
-			const cursor = all.find((n) => nodeId(n) === cursorId);
-			const target = cursor?.toFenKey === key ? cursor : tree.byFen.get(key);
-			if (target) reveal(target);
-			else cursorId = null;
-		});
-	});
-
-	/**
-	 * Back to the whole repertoire, with the cursor in the middle of the view.
-	 * The position comes from the layout, not from measuring the DOM.
-	 */
-	async function showFullTree(): Promise<void> {
-		centerId = null;
-		const cursor = all.find((n) => nodeId(n) === cursorId);
-		if (!cursor) return;
-		reveal(cursor);
+	/** Put the cursor in the middle of the view, from the layout and not the DOM. */
+	async function centerCursor(): Promise<void> {
 		await tick();
 		const p = view.placed.find((q) => q.id === cursorId);
 		if (!p || !box) return;
@@ -169,6 +170,48 @@
 			left: (p.depth - 1) * COL + NODE_W / 2 - box.clientWidth / 2,
 			top: p.row * ROW + 16 - box.clientHeight / 2
 		});
+	}
+
+	let focusPending = untrack(() => focusOnLoad);
+	let followedKey = '';
+
+	// Follow the board. The cursor is kept when it already shows this position, so
+	// that stepping onto a transposition does not jump back to its other branch.
+	// The tree is tracked too: a new move is only in it once it has been saved.
+	$effect(() => {
+		const key = fenKey(currentFen);
+		const { byFen } = tree;
+		untrack(() => {
+			const moved = key !== followedKey;
+			followedKey = key;
+			const cursor = all.find((n) => nodeId(n) === cursorId);
+			// Same position in a rebuilt tree: leave the view where the user put it.
+			if (!moved && cursor?.toFenKey === key) return;
+			const target = cursor?.toFenKey === key ? cursor : byFen.get(key);
+			if (!target) {
+				cursorId = null;
+				// Back to the start of the repertoire, which no node stands for.
+				if (key === fenKey(startFen ?? STARTING_FEN) || key === fenKey(STARTING_FEN)) {
+					centerId = null;
+				}
+			} else if (focusPending) {
+				focusPending = false;
+				centerId = focusId(target);
+				reveal(target);
+				centerCursor();
+			} else {
+				reveal(target);
+			}
+		});
+	});
+
+	/** Back to the whole repertoire, with the cursor in the middle of the view. */
+	function showFullTree(): void {
+		centerId = null;
+		const cursor = all.find((n) => nodeId(n) === cursorId);
+		if (!cursor) return;
+		reveal(cursor);
+		centerCursor();
 	}
 
 	function select(n: TreeNode): void {
@@ -180,8 +223,6 @@
 	function follow(n: TreeNode): void {
 		const target = tree.byFen.get(n.toFenKey);
 		if (target) {
-			// An explicit jump may leave the centred branch.
-			if (center && !preorder([center]).includes(target)) centerId = null;
 			select(target);
 		} else {
 			// Transposes back to the root position of the tree.
