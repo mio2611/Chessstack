@@ -99,19 +99,19 @@ function generateThemeCss(theme) {
   background-image: url('data:image/svg+xml;base64,${b64}');
 }
 
-.board-theme-${theme.name} .orientation-white .ranks :nth-child(odd),
-.board-theme-${theme.name} .orientation-white .files :nth-child(even),
-.board-theme-${theme.name} .orientation-black .ranks :nth-child(even),
-.board-theme-${theme.name} .orientation-black .files :nth-child(odd),
+.board-theme-${theme.name}.orientation-white .ranks :nth-child(odd),
+.board-theme-${theme.name}.orientation-white .files :nth-child(even),
+.board-theme-${theme.name}.orientation-black .ranks :nth-child(even),
+.board-theme-${theme.name}.orientation-black .files :nth-child(odd),
 .board-theme-${theme.name} coords.squares:nth-of-type(odd) :nth-child(even),
 .board-theme-${theme.name} coords.squares:nth-of-type(even) :nth-child(odd) {
   color: ${theme.coordDark};
 }
 
-.board-theme-${theme.name} .orientation-white .ranks :nth-child(even),
-.board-theme-${theme.name} .orientation-white .files :nth-child(odd),
-.board-theme-${theme.name} .orientation-black .ranks :nth-child(odd),
-.board-theme-${theme.name} .orientation-black .files :nth-child(even),
+.board-theme-${theme.name}.orientation-white .ranks :nth-child(even),
+.board-theme-${theme.name}.orientation-white .files :nth-child(odd),
+.board-theme-${theme.name}.orientation-black .ranks :nth-child(odd),
+.board-theme-${theme.name}.orientation-black .files :nth-child(even),
 .board-theme-${theme.name} coords.squares:nth-of-type(odd) :nth-child(odd),
 .board-theme-${theme.name} coords.squares:nth-of-type(even) :nth-child(even) {
   color: ${theme.coordLight};
