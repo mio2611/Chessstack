@@ -454,6 +454,40 @@
 		opacity: 1 !important;
 	}
 
+	/* Coordinates inside the board (ranks top-right, files bottom-left of the edge
+	   squares). Chessground's base CSS offsets them by fixed pixels, which lands
+	   between squares on a small board. Colours come from board-themes.css. */
+	.board-wrap :global(coords) {
+		z-index: 3; /* above the pieces */
+		opacity: 1;
+		font-size: 10px;
+		font-weight: 700;
+		line-height: 1;
+	}
+
+	.board-wrap :global(coords.ranks) {
+		top: 0;
+		right: 0;
+		left: auto;
+		width: 12.5%;
+		height: 100%;
+		text-align: right;
+	}
+
+	.board-wrap :global(coords.files) {
+		bottom: 0;
+		left: 0;
+		width: 100%;
+		height: auto;
+		text-align: left;
+	}
+
+	.board-wrap :global(coords coord) {
+		flex: 1 1 0;
+		padding: 2px;
+		transform: none;
+	}
+
 	/* Shrink coordinate labels on small phones — --bp-sm */
 	@media (max-width: 479px) {
 		.board-wrap :global(coords) {
