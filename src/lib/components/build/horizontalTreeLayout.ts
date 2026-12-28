@@ -1,4 +1,5 @@
 /** Pure layout helpers for HorizontalTree.svelte, on top of moveTreeBuilder. */
+import { captionLines, nameSuffix } from '#lib/openingNames.js';
 import type { TreeNode } from './MoveTreeLine.svelte';
 
 export const nodeId = (n: TreeNode): string => n.pathSans.join(' ');
@@ -94,4 +95,71 @@ export function layoutTree(
 	}
 	for (const r of roots) walk(r, 1, 1, null);
 	return { placed, rows: row, depthMax };
+}
+
+export interface Caption {
+	text: string;
+	full: string;
+}
+
+/**
+ * Captions of the boxes whose opening name differs from the box before. A
+ * position without a name inherits it from its branch. `names` is keyed by
+ * fenKey. With `centered`, the first box always shows its full name.
+ */
+export function openingCaptions(
+	roots: TreeNode[],
+	placed: Placed[],
+	names: Record<string, string>,
+	startName: string | null,
+	centered: boolean
+): Record<string, Caption> {
+	const inherited: Record<string, string | null> = {};
+	function walk(nodes: TreeNode[], above: string | null): void {
+		for (const n of nodes) {
+			const name = names[n.toFenKey] ?? above;
+			inherited[nodeId(n)] = name;
+			walk(n.children, name);
+		}
+	}
+	walk(roots, startName);
+
+	const out: Record<string, Caption> = {};
+	for (const p of placed) {
+		const full = inherited[nodeId(p.reply ?? p.node)];
+		if (!full) continue;
+		const above = p.parent
+			? inherited[nodeId(p.parent.reply ?? p.parent.node)]
+			: centered
+				? null
+				: startName;
+		if (full !== above) out[p.id] = { text: nameSuffix(full, above), full };
+	}
+	return out;
+}
+
+/**
+ * Top of each row, plus the total height. A row with a caption is `extra`
+ * taller, and `line` more when one of its captions takes two lines.
+ */
+export function rowTops(
+	placed: Placed[],
+	rows: number,
+	captions: Record<string, Caption>,
+	height: number,
+	extra: number,
+	line: number
+): number[] {
+	const added: Record<number, number> = {};
+	for (const p of placed) {
+		const caption = captions[p.id];
+		if (!caption) continue;
+		const need = extra + (captionLines(caption.text).length - 1) * line;
+		added[p.row] = Math.max(added[p.row] ?? 0, need);
+	}
+	const tops = [0];
+	for (let row = 0; row < rows; row++) {
+		tops.push(tops[row] + height + (added[row] ?? 0));
+	}
+	return tops;
 }
