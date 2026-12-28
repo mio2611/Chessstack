@@ -11,10 +11,11 @@
 	import {
 		computeStats,
 		layoutTree,
+		mergedReply,
 		nodeId,
 		preorder,
 		sortByWeight,
-		type Placed,
+		type Stats,
 		weight
 	} from './horizontalTreeLayout';
 
@@ -48,10 +49,13 @@
 	}: Props = $props();
 
 	const DEFAULT_DEPTH = 6;
-	const COL = 156;
+	const COL = 224;
 	const ROW = 50;
 	const HEAD = 24;
-	const NODE_W = 132;
+	const NODE_W = 200;
+
+	// Same own/opponent distinction as the graph view.
+	const isOwn = (n: TreeNode) => (n.ply % 2 === 1) === (repertoireColor === 'WHITE');
 
 	const overrides = new SvelteMap<string, boolean>();
 	let centerId = $state<string | null>(null);
@@ -77,8 +81,18 @@
 	const center = $derived(all.find((n) => nodeId(n) === centerId));
 	const shown = $derived(center ? [center] : roots);
 	const view = $derived(
-		layoutTree(shown, (id, depth) => overrides.get(id) ?? depth < DEFAULT_DEPTH)
+		layoutTree(shown, isOwn, (id, ply) => overrides.get(id) ?? ply < DEFAULT_DEPTH)
 	);
+	// Reply id → the opponent move whose box holds it.
+	const boxOf = $derived.by(() => {
+		const out: Record<string, TreeNode> = {};
+		for (const n of all) {
+			const reply = mergedReply(n, isOwn);
+			if (reply) out[nodeId(reply)] = n;
+		}
+		return out;
+	});
+	const head = (n: TreeNode) => boxOf[nodeId(n)] ?? n;
 	const links = $derived(
 		view.placed
 			.filter((p) => p.parent)
@@ -92,15 +106,26 @@
 			.join('')
 	);
 
-	// Ply of each visible column, for the headers.
-	const columns = $derived(
-		Array.from({ length: view.depthMax }, (_, i) => (view.placed[0]?.node.ply ?? 1) + i)
-	);
+	// Move numbers of each visible column: two half-moves, except a first column
+	// that holds your own move.
+	const columns = $derived.by(() => {
+		const first = view.placed[0]?.node;
+		if (!first) return [];
+		const firstLen = isOwn(first) ? 1 : 2;
+		return Array.from({ length: view.depthMax }, (_, i) => {
+			const from = first.ply + (i === 0 ? 0 : firstLen + 2 * (i - 1));
+			const len = i === 0 ? firstLen : 2;
+			return Array.from({ length: len }, (_, k) => moveNumber(from + k)).join(' ');
+		});
+	});
 	// Each move's share of the variations among its siblings. An only move would
 	// always fill its bar, so it gets none.
 	const shares = $derived.by(() => {
 		const out: Record<string, number> = {};
-		const groups = [shown, ...view.placed.filter((p) => p.open).map((p) => p.node.children)];
+		const groups = [
+			shown,
+			...view.placed.filter((p) => p.open).map((p) => (p.reply ?? p.node).children)
+		];
 		for (const group of groups) {
 			const sum = group.reduce((t, n) => t + weight(n, stats), 0);
 			for (const n of group) out[nodeId(n)] = sum && group.length > 1 ? weight(n, stats) / sum : 0;
@@ -108,17 +133,11 @@
 		return out;
 	});
 
-	function label(n: TreeNode): string {
-		const move = Math.ceil(n.ply / 2);
-		return `${move}${n.ply % 2 === 1 ? '.' : '…'} ${n.san}`;
+	function moveNumber(ply: number): string {
+		return `${Math.ceil(ply / 2)}${ply % 2 === 1 ? '.' : '…'}`;
 	}
 
-	// Same own/opponent distinction as the graph view.
-	const isOwn = (n: TreeNode) => (n.ply % 2 === 1) === (repertoireColor === 'WHITE');
-
-	// An only reply of yours would repeat the counts of the move it answers. Its
-	// own struggle still shows as a dot. The first column keeps its counts.
-	const repeatsParent = (p: Placed) => isOwn(p.node) && p.parent?.node.children.length === 1;
+	const label = (n: TreeNode) => `${moveNumber(n.ply)} ${n.san}`;
 
 	/** Moves leading to a node, numbered as in a PGN. */
 	function line(n: TreeNode): string {
@@ -136,13 +155,15 @@
 		n === top || nodeId(n).startsWith(`${nodeId(top)} `);
 
 	/**
-	 * Root of the local view of a node: the first branching at or above its
-	 * parent. null (the full tree) when that reaches the first column.
+	 * Root of the local view of a node: the box of the first branching at or above
+	 * its parent. null (the full tree) when that reaches the first column.
 	 */
 	function focusId(n: TreeNode): string | null {
 		const above = all.filter((a) => a !== n && isWithin(n, a));
 		const fork = above.findLastIndex((a) => a.children.length > 1);
-		return fork > 0 ? nodeId(above[fork]) : null;
+		if (fork < 0) return null;
+		const top = head(above[fork]);
+		return top === above[0] ? null : nodeId(top);
 	}
 
 	/**
@@ -153,7 +174,10 @@
 		const id = nodeId(n);
 		if (center && !isWithin(n, center)) centerId = focusId(n);
 		for (const a of all) {
-			if (id.startsWith(`${nodeId(a)} `)) overrides.set(nodeId(a), true);
+			// The box that holds the node is already in view: leave it as it is.
+			if (id.startsWith(`${nodeId(a)} `) && head(a) !== head(n)) {
+				overrides.set(nodeId(head(a)), true);
+			}
 		}
 		cursorId = id;
 		tick().then(() =>
@@ -164,7 +188,9 @@
 	/** Put the cursor in the middle of the view, from the layout and not the DOM. */
 	async function centerCursor(): Promise<void> {
 		await tick();
-		const p = view.placed.find((q) => q.id === cursorId);
+		const p = view.placed.find(
+			(q) => q.id === cursorId || (q.reply && nodeId(q.reply) === cursorId)
+		);
 		if (!p || !box) return;
 		box.scrollTo({
 			left: (p.depth - 1) * COL + NODE_W / 2 - box.clientWidth / 2,
@@ -238,16 +264,50 @@
 		if (next) select(next);
 	}
 
+	function centerHere(): void {
+		const cursor = all.find((n) => nodeId(n) === cursorId);
+		if (cursor) centerId = nodeId(head(cursor));
+	}
+
 	const total = $derived((center ? preorder([center]) : all).filter(struggles).length);
 </script>
+
+{#snippet move(n: TreeNode, s: Stats | null, share: number)}
+	<button
+		class="node"
+		class:is-current={nodeId(n) === cursorId}
+		class:is-struggling={struggles(n)}
+		class:is-own={isOwn(n)}
+		onclick={() => select(n)}
+		onmouseenter={() => onPreviewFen(n.toFen)}
+		onmouseleave={() => onPreviewFen(null)}
+	>
+		<span
+			>{label(n)}
+			{#if struggles(n)}<b>●</b>{/if}</span
+		>
+		{#if s && (s.leaves > 1 || s.struggling > 0 || s.transpositions > 0)}
+			<small title="Leaves, trouble spots, transpositions below this move">
+				{#if s.leaves > 1}{s.leaves} leaves{/if}
+				{#if s.struggling > 0}<b>{s.leaves > 1 ? '· ' : ''}{s.struggling} ●</b>{/if}
+				{#if s.transpositions > 0}
+					{s.leaves > 1 || s.struggling > 0 ? '· ' : ''}{s.transpositions} ↪
+				{/if}
+			</small>
+		{:else if !isOwn(n) && n.children.length === 0 && !n.isTransposition}
+			<small>no reply</small>
+		{/if}
+		<i style="width:{share * 100}%" aria-hidden="true"></i>
+	</button>
+{/snippet}
 
 <div class="htree">
 	<div class="bar">
 		<button onclick={nextStruggle} disabled={total === 0}>Next trouble spot ({total})</button>
-		<button onclick={() => (centerId = cursorId)} disabled={!cursorId}>Center here</button>
+		<button onclick={centerHere} disabled={!cursorId}>Center here</button>
 		{#if center}
 			<button onclick={showFullTree}>Full tree</button>
-			<span>{line(center)}</span>
+			<span>{line(mergedReply(center, isOwn) ?? center)}</span>
 		{/if}
 	</div>
 
@@ -256,47 +316,29 @@
 			<p class="empty">No moves yet. Play a move on the board to start building.</p>
 		{:else}
 			<div class="head" style="width:{view.depthMax * COL + 100}px;height:{HEAD}px">
-				{#each columns as ply (ply)}
-					<span style="width:{COL}px">{Math.ceil(ply / 2)}{ply % 2 === 1 ? '.' : '…'}</span>
+				{#each columns as text, i (i)}
+					<span style="width:{COL}px">{text}</span>
 				{/each}
 			</div>
 			<div class="canvas" style="width:{view.depthMax * COL + 100}px;height:{view.rows * ROW}px">
 				<svg width="100%" height="100%" aria-hidden="true"><path d={links} /></svg>
 				{#each view.placed as p (p.id)}
 					{@const s = stats[p.id]}
+					{@const last = p.reply ?? p.node}
 					<div class="item" style="left:{(p.depth - 1) * COL}px;top:{p.row * ROW}px">
-						<button
-							class="node"
-							class:is-current={p.id === cursorId}
-							class:is-struggling={struggles(p.node)}
-							class:is-own={isOwn(p.node)}
-							style="width:{NODE_W}px"
-							onclick={() => select(p.node)}
-							onmouseenter={() => onPreviewFen(p.node.toFen)}
-							onmouseleave={() => onPreviewFen(null)}
-						>
-							<span
-								>{label(p.node)}
-								{#if struggles(p.node)}<b>●</b>{/if}</span
-							>
-							{#if p.node.children.length > 0 && !repeatsParent(p)}
-								<small title="Leaves, trouble spots, transpositions below this move">
-									{#if s.leaves > 0}{s.leaves} {s.leaves === 1 ? 'leaf' : 'leaves'}{/if}
-									{#if s.struggling > 0}<b>{s.leaves > 0 ? '· ' : ''}{s.struggling} ●</b>{/if}
-									{#if s.transpositions > 0}
-										{s.leaves > 0 || s.struggling > 0 ? '· ' : ''}{s.transpositions} ↪
-									{/if}
-								</small>
+						<div class="box" style="width:{NODE_W}px">
+							{@render move(p.node, last.children.length > 0 ? s : null, shares[p.id] ?? 0)}
+							{#if p.reply}
+								{@render move(p.reply, null, 0)}
 							{/if}
-							<i style="width:{(shares[p.id] ?? 0) * 100}%" aria-hidden="true"></i>
-						</button>
-						{#if p.node.isTransposition}
-							<button class="link" onclick={() => follow(p.node)}>↪ transposes</button>
-						{:else if p.node.children.length > 0}
+						</div>
+						{#if last.isTransposition}
+							<button class="link" onclick={() => follow(last)}>↪ transposes</button>
+						{:else if last.children.length > 0}
 							<button
 								class="link"
 								aria-expanded={p.open}
-								aria-label="{p.open ? 'Collapse' : 'Expand'} {label(p.node)}"
+								aria-label="{p.open ? 'Collapse' : 'Expand'} {label(last)}"
 								onclick={() => overrides.set(p.id, !p.open)}
 							>
 								{p.open ? '−' : '▸'}
@@ -378,8 +420,16 @@
 		height: 44px;
 		white-space: nowrap;
 	}
+	.box {
+		position: relative;
+		display: flex;
+		gap: 2px;
+		height: 44px;
+	}
 	.node {
 		position: relative;
+		flex: 1 1 auto;
+		min-width: 0;
 		display: flex;
 		flex-direction: column;
 		justify-content: center;
@@ -392,12 +442,20 @@
 	.node small {
 		color: var(--color-text-muted);
 	}
+	/* Your reply takes what it needs, the counts keep the rest of the box. */
+	.node + .node {
+		flex: none;
+		min-width: 64px;
+	}
 	.node i {
 		position: absolute;
 		left: 0;
 		bottom: 0;
 		height: 3px;
 		background: var(--color-accent);
+	}
+	.node.is-own i {
+		background: #fff;
 	}
 	.node.is-struggling {
 		border-color: var(--color-danger);
@@ -410,9 +468,6 @@
 	}
 	.node.is-own small {
 		color: #fff;
-	}
-	.node.is-own i {
-		background: #fff;
 	}
 	.node.is-own b {
 		background: var(--color-surface);
