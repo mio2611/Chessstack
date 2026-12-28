@@ -55,6 +55,8 @@ and the selected move is ringed, as in the graph. Branches are ordered by their
 number of variations. A move with continuations shows its leaf, trouble-spot and
 transposition counts, shown once per box. A single leaf is not counted.
 A move with siblings also shows its share of their variations.
+A box whose opening name differs from the one before shows what is new in it
+under the moves, with the full name as a tooltip.
 
 ### Training
 

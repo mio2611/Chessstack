@@ -2,8 +2,10 @@
 	// Left-to-right view of the repertoire. Collapsed branches show cumulative
 	// counts; a transposition is a pointer to the branch that holds the position.
 	import { tick, untrack } from 'svelte';
-	import { SvelteMap } from 'svelte/reactivity';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+	import { resolve } from '$app/paths';
 	import { fenKey, STARTING_FEN } from '#lib/fen.js';
+	import { captionLines, ECO_BATCH_SIZE } from '#lib/openingNames.js';
 	import { isStrugglingCard } from '#lib/stats-aggregation.js';
 	import type { TreeNode } from './MoveTreeLine.svelte';
 	import type { RepertoireMove } from './buildState.svelte';
@@ -13,7 +15,9 @@
 		layoutTree,
 		mergedReply,
 		nodeId,
+		openingCaptions,
 		preorder,
+		rowTops,
 		sortByWeight,
 		type Stats,
 		weight
@@ -52,6 +56,8 @@
 	const COL = 224;
 	const ROW = 50;
 	const HEAD = 24;
+	const CAPTION = 20;
+	const CAPTION_LINE = 14;
 	const NODE_W = 200;
 
 	// Same own/opponent distinction as the graph view.
@@ -83,6 +89,59 @@
 	const view = $derived(
 		layoutTree(shown, isOwn, (id, ply) => overrides.get(id) ?? ply < DEFAULT_DEPTH)
 	);
+	// Opening names by position. They arrive after the first render.
+	let names = $state.raw<Record<string, string>>({});
+	const requested = new SvelteSet<string>();
+
+	async function loadNames(keys: string[]): Promise<void> {
+		for (let i = 0; i < keys.length; i += ECO_BATCH_SIZE) {
+			const fens = keys.slice(i, i + ECO_BATCH_SIZE);
+			try {
+				const res = await fetch(resolve('/api/eco/batch'), {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ fens })
+				});
+				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				const found: Record<string, string> = await res.json();
+				const first = Object.keys(names).length === 0;
+				names = { ...names, ...found };
+				// Taller rows move the cursor: bring it back into view.
+				if (first) showCursor();
+			} catch {
+				// Names are optional. Retried on the next change of the repertoire.
+				for (const key of fens) requested.delete(key);
+			}
+		}
+	}
+
+	$effect(() => {
+		const keys = [startFen ?? STARTING_FEN, ...moves.map((m) => m.toFen)].map(fenKey);
+		untrack(() => {
+			const missing = [...new Set(keys)].filter((key) => !requested.has(key));
+			for (const key of missing) requested.add(key);
+			if (missing.length > 0) loadNames(missing);
+		});
+	});
+
+	const captions = $derived(
+		// The whole tree, so that a centred view still inherits from above.
+		openingCaptions(
+			roots,
+			view.placed,
+			names,
+			names[fenKey(startFen ?? STARTING_FEN)] ?? null,
+			!!center
+		)
+	);
+	const tops = $derived(rowTops(view.placed, view.rows, captions, ROW, CAPTION, CAPTION_LINE));
+
+	async function showCursor(): Promise<void> {
+		if (focusOnLoad) return centerCursor();
+		await tick();
+		box?.querySelector('.is-current')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+	}
+
 	// Reply id → the opponent move whose box holds it.
 	const boxOf = $derived.by(() => {
 		const out: Record<string, TreeNode> = {};
@@ -98,8 +157,8 @@
 			.filter((p) => p.parent)
 			.map((p) => {
 				const x = (p.depth - 1) * COL;
-				const y = p.row * ROW + 22;
-				const py = p.parent!.row * ROW + 22;
+				const y = tops[p.row] + 22;
+				const py = tops[p.parent!.row] + 22;
 				const mid = x - (COL - NODE_W) / 2;
 				return `M${x - (COL - NODE_W)} ${py}H${mid}V${y}H${x}`;
 			})
@@ -194,7 +253,7 @@
 		if (!p || !box) return;
 		box.scrollTo({
 			left: (p.depth - 1) * COL + NODE_W / 2 - box.clientWidth / 2,
-			top: p.row * ROW + 16 - box.clientHeight / 2
+			top: tops[p.row] + 16 - box.clientHeight / 2
 		});
 	}
 
@@ -320,16 +379,23 @@
 					<span style="width:{COL}px">{text}</span>
 				{/each}
 			</div>
-			<div class="canvas" style="width:{view.depthMax * COL + 100}px;height:{view.rows * ROW}px">
+			<div class="canvas" style="width:{view.depthMax * COL + 100}px;height:{tops[view.rows]}px">
 				<svg width="100%" height="100%" aria-hidden="true"><path d={links} /></svg>
 				{#each view.placed as p (p.id)}
 					{@const s = stats[p.id]}
 					{@const last = p.reply ?? p.node}
-					<div class="item" style="left:{(p.depth - 1) * COL}px;top:{p.row * ROW}px">
+					<div class="item" style="left:{(p.depth - 1) * COL}px;top:{tops[p.row]}px">
 						<div class="box" style="width:{NODE_W}px">
 							{@render move(p.node, last.children.length > 0 ? s : null, shares[p.id] ?? 0)}
 							{#if p.reply}
 								{@render move(p.reply, null, 0)}
+							{/if}
+							{#if captions[p.id]}
+								<span class="opening" title={captions[p.id].full}>
+									{#each captionLines(captions[p.id].text) as text, i (i)}
+										<span>{text}</span>
+									{/each}
+								</span>
 							{/if}
 						</div>
 						{#if last.isTransposition}
@@ -425,6 +491,20 @@
 		display: flex;
 		gap: 2px;
 		height: 44px;
+	}
+	.opening {
+		position: absolute;
+		top: 45px;
+		left: 0;
+		width: 100%;
+		font-size: 11px;
+		line-height: 14px;
+		color: var(--color-text-secondary);
+	}
+	.opening span {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.node {
 		position: relative;
