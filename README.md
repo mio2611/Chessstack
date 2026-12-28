@@ -48,11 +48,12 @@ export your full repertoire as PGN. A graph view shows the repertoire as a netwo
 of positions, with markers for mature and struggling cards.
 The page opens on a horizontal tree view (Graph / Tree toggle) that lists
 variations left to right, with collapsible branches and links between
-transpositions. Opened on a line, it starts from the nearest branching above that
+transpositions. A move of your opponent and your only reply to it share a box with
+two clickable halves; a move still waiting for an answer is marked "no reply". Opened on a line, it starts from the nearest branching above that
 position, and a centred view follows the board when it leaves the branch. Your own moves are filled,
 and the selected move is ringed, as in the graph. Branches are ordered by their
 number of variations. A move with continuations shows its leaf, trouble-spot and
-transposition counts, except your only reply to a move, which would repeat them.
+transposition counts, shown once per box. A single leaf is not counted.
 A move with siblings also shows its share of their variations.
 
 ### Training
