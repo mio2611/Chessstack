@@ -290,7 +290,7 @@ export const repertoire = pgTable(
 			.references(() => user.id, { onDelete: 'cascade' }),
 		name: text('name').notNull(), // e.g. "White - e4 lines"
 		color: text('color').notNull(), // "WHITE" or "BLACK" — which side the user plays
-		startFen: text('start_fen'), // custom start position FEN — null means "after user's first move" (default)
+		startFen: text('start_fen'), // custom start position FEN — null means the standard starting position (default)
 		// null = primary repertoire. Non-null = secondary, branches off the parent's
 		// tree at startFen. Must reference a repertoire of the same color and userId,
 		// and the parent must itself be primary (single level of nesting, enforced in

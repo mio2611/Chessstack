@@ -19,7 +19,7 @@ import {
 } from '#lib/db/schema.js';
 import { and, count, eq, lte } from 'drizzle-orm';
 import { fenKey } from '#lib/gaps.js';
-import { getCardStartFens, buildInScopeFens } from '#lib/repertoire.js';
+import { getStartFens, buildInScopeFens } from '#lib/repertoire.js';
 
 export interface DueCounts {
 	drill: number;
@@ -40,7 +40,7 @@ export function scopeCards<C extends { fromFen: string }>(
 	moves: MoveRow[],
 	cards: C[]
 ): C[] {
-	const inScope = buildInScopeFens(getCardStartFens(rep.startFen ?? null), moves);
+	const inScope = buildInScopeFens(getStartFens(rep.startFen ?? null), moves);
 	return cards.filter((c) => inScope.has(fenKey(c.fromFen)));
 }
 

@@ -109,7 +109,8 @@ the next review.
 
 The gap finder detects popular opponent moves your repertoire doesn't cover, based
 on Lichess games around your rating. You can narrow it to the lines below a given
-position. The stats page charts deck composition, workload, retention and lapses per
+position. Without a custom start position, a Black repertoire is also checked against
+White's first moves. The stats page charts deck composition, workload, retention and lapses per
 opening.
 
 You can also set daily, weekly, or monthly puzzle goals.
