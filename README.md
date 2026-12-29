@@ -55,8 +55,9 @@ number of variations. A move with continuations shows its leaf, trouble-spot and
 transposition counts, shown once per box. A single leaf is not counted.
 Your moves with a mature card are filled in green, and a branch shows how many of
 its cards are mature (from two cards). Cards past a transposition count in the
-branch that holds the position. Moves before the drill's start (your first move
-by default) are never reviewed, so they are neither counted nor shown as mature.
+branch that holds the position. Moves before a custom start position (Set Start)
+are never reviewed, so they are neither counted nor shown as mature. Without a
+custom start, every move is reviewed, your first one included.
 The number of leaves of a branch is shown next to a leaf icon.
 A move with siblings also shows its share of their variations.
 A box whose opening name differs from the one before shows what is new in it

@@ -2,10 +2,13 @@
 // position of a repertoire.
 //
 // A repertoire's "start position" is the FEN where its scope begins.
-// Moves before the start are lead-in moves (not drilled, not gap-checked).
+// Moves before a custom start are lead-in moves (not drilled, not gap-checked).
 //
-// When startFen is NULL (default), the effective start is dynamically
-// computed as "after the user's first move(s)." This means:
+// SR cards and gap checking differ when startFen is NULL (default):
+// - cards start at the standard position, so the first move is reviewed
+//   like any other (getCardStartFens);
+// - gap checking starts "after the user's first move(s)"
+//   (getEffectiveStartFens). This means:
 // - WHITE: the positions resulting from the user's first move from STARTING_FEN
 // - BLACK: the positions resulting from the user's first response to
 //   each of the opponent's first moves
@@ -22,7 +25,16 @@ interface MoveRow {
 }
 
 /**
- * Computes the effective start FEN(s) for a repertoire.
+ * Start FEN(s) of the SR card scope: which cards are drilled, counted and
+ * shown as mature. Without a custom start position, every card reachable from
+ * the standard position is in scope, the user's first move included.
+ */
+export function getCardStartFens(startFen: string | null): string[] {
+	return [startFen ?? STARTING_FEN];
+}
+
+/**
+ * Computes the effective start FEN(s) used by the Gap Finder.
  *
  * @param startFen  The repertoire's stored startFen (null = use default)
  * @param moves     All userMove rows for the repertoire
