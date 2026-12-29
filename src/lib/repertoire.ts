@@ -3,17 +3,10 @@
 //
 // A repertoire's "start position" is the FEN where its scope begins.
 // Moves before a custom start are lead-in moves (not drilled, not gap-checked).
-//
-// SR cards and gap checking differ when startFen is NULL (default):
-// - cards start at the standard position, so the first move is reviewed
-//   like any other (getCardStartFens);
-// - gap checking starts "after the user's first move(s)"
-//   (getEffectiveStartFens). This means:
-// - WHITE: the positions resulting from the user's first move from STARTING_FEN
-// - BLACK: the positions resulting from the user's first response to
-//   each of the opponent's first moves
-//
-// When startFen is set (custom), that single FEN is used.
+// When startFen is NULL (default), the scope starts at the standard position,
+// for SR cards and for gap checking alike: the user's first move is reviewed
+// like any other, and a Black repertoire is checked against every first move
+// by White.
 
 import { fenKey, STARTING_FEN } from '#lib/fen.js';
 
@@ -25,61 +18,11 @@ interface MoveRow {
 }
 
 /**
- * Start FEN(s) of the SR card scope: which cards are drilled, counted and
- * shown as mature. Without a custom start position, every card reachable from
- * the standard position is in scope, the user's first move included.
+ * Start FEN(s) of a repertoire's scope: which cards are drilled, counted and
+ * shown as mature, and which positions the Gap Finder checks.
  */
-export function getCardStartFens(startFen: string | null): string[] {
+export function getStartFens(startFen: string | null): string[] {
 	return [startFen ?? STARTING_FEN];
-}
-
-/**
- * Computes the effective start FEN(s) used by the Gap Finder.
- *
- * @param startFen  The repertoire's stored startFen (null = use default)
- * @param moves     All userMove rows for the repertoire
- * @param color     Which side the user plays
- * @returns         Array of FENs marking where the repertoire's scope begins.
- *                  BFS from these FENs covers all "in-scope" positions.
- */
-export function getEffectiveStartFens(
-	startFen: string | null,
-	moves: MoveRow[],
-	color: 'WHITE' | 'BLACK'
-): string[] {
-	// Custom start position — user explicitly set it.
-	if (startFen) return [startFen];
-
-	if (moves.length === 0) return [STARTING_FEN];
-
-	const userTurnChar = color === 'WHITE' ? 'w' : 'b';
-	const startKey = fenKey(STARTING_FEN);
-
-	if (color === 'WHITE') {
-		// WHITE: user's first moves are from STARTING_FEN.
-		// Return the toFen of each user move from the starting position.
-		const firstMoves = moves.filter(
-			(m) => fenKey(m.fromFen) === startKey && m.fromFen.split(' ')[1] === userTurnChar
-		);
-		if (firstMoves.length === 0) return [STARTING_FEN];
-		return firstMoves.map((m) => m.toFen);
-	}
-
-	// BLACK: opponent moves first from STARTING_FEN, then the user responds.
-	// Step 1: find all opponent moves from STARTING_FEN → their toFens.
-	const opponentFirstMoves = moves.filter(
-		(m) => fenKey(m.fromFen) === startKey && m.fromFen.split(' ')[1] !== userTurnChar
-	);
-	if (opponentFirstMoves.length === 0) return [STARTING_FEN];
-
-	// Step 2: from each opponent's toFen, find the user's responses.
-	const opponentToKeys = new Set(opponentFirstMoves.map((m) => fenKey(m.toFen)));
-	const userFirstResponses = moves.filter(
-		(m) => opponentToKeys.has(fenKey(m.fromFen)) && m.fromFen.split(' ')[1] === userTurnChar
-	);
-
-	if (userFirstResponses.length === 0) return [STARTING_FEN];
-	return userFirstResponses.map((m) => m.toFen);
 }
 
 /**
@@ -87,7 +30,7 @@ export function getEffectiveStartFens(
  * positions reachable from the effective start position(s) via BFS
  * through the user's move tree.
  *
- * @param startFens  The effective start FENs (from getEffectiveStartFens)
+ * @param startFens  The effective start FENs (from getStartFens)
  * @param moves      All userMove rows for the repertoire
  * @returns          Set of fenKey strings that are in scope
  */
