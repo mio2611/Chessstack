@@ -9,6 +9,9 @@ export interface Stats {
 	leaves: number;
 	struggling: number;
 	transpositions: number;
+	/** Your own moves below the node, and how many of them have a mature card. */
+	cards: number;
+	mature: number;
 }
 
 /** A box: one move, or an opponent move with your only reply to it. */
@@ -30,17 +33,21 @@ export function preorder(roots: TreeNode[]): TreeNode[] {
 
 export function computeStats(
 	roots: TreeNode[],
-	struggles: (n: TreeNode) => boolean
+	struggles: (n: TreeNode) => boolean,
+	isOwn: (n: TreeNode) => boolean,
+	matures: (n: TreeNode) => boolean
 ): Record<string, Stats> {
 	const out: Record<string, Stats> = {};
 	function walk(n: TreeNode): Stats {
-		const s: Stats = { leaves: 0, struggling: 0, transpositions: 0 };
+		const s: Stats = { leaves: 0, struggling: 0, transpositions: 0, cards: 0, mature: 0 };
 		for (const c of n.children) {
 			const sub = walk(c);
 			const end = c.children.length === 0 && !c.isTransposition;
 			s.leaves += sub.leaves + (end ? 1 : 0);
 			s.struggling += sub.struggling + (struggles(c) ? 1 : 0);
 			s.transpositions += sub.transpositions + (c.isTransposition ? 1 : 0);
+			s.cards += sub.cards + (isOwn(c) ? 1 : 0);
+			s.mature += sub.mature + (isOwn(c) && matures(c) ? 1 : 0);
 		}
 		out[nodeId(n)] = s;
 		return s;

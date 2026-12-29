@@ -5,8 +5,9 @@
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { fenKey, STARTING_FEN } from '#lib/fen.js';
+	import { buildInScopeFens, getEffectiveStartFens } from '#lib/repertoire.js';
 	import { captionLines, ECO_BATCH_SIZE } from '#lib/openingNames.js';
-	import { isStrugglingCard } from '#lib/stats-aggregation.js';
+	import { isMature, isStrugglingCard } from '#lib/stats-aggregation.js';
 	import type { TreeNode } from './MoveTreeLine.svelte';
 	import type { RepertoireMove } from './buildState.svelte';
 	import { buildMoveTree, buildNodeIndex } from './moveTreeBuilder';
@@ -53,12 +54,12 @@
 	}: Props = $props();
 
 	const DEFAULT_DEPTH = 6;
-	const COL = 224;
+	const COL = 244;
 	const ROW = 50;
 	const HEAD = 24;
 	const CAPTION = 20;
 	const CAPTION_LINE = 14;
-	const NODE_W = 200;
+	const NODE_W = 220;
 
 	// Same own/opponent distinction as the graph view.
 	const isOwn = (n: TreeNode) => (n.ply % 2 === 1) === (repertoireColor === 'WHITE');
@@ -78,7 +79,21 @@
 		new Set(cardStates.filter(isStrugglingCard).map((c) => `${fenKey(c.fromFen)}|${c.san}`))
 	);
 	const struggles = (n: TreeNode) => struggleKeys.has(`${fenKey(n.fromFen)}|${n.san}`);
-	const stats = $derived(computeStats(tree.roots, struggles));
+	const matureKeys = $derived(
+		new Set(
+			cardStates
+				.filter((c) => isMature(c.state, c.scheduledDays))
+				.map((c) => `${fenKey(c.fromFen)}|${c.san}`)
+		)
+	);
+	// Same scope as /drill: a card outside it is never offered for review, so it
+	// is neither counted nor shown as mature.
+	const inScope = $derived(
+		buildInScopeFens(getEffectiveStartFens(startFen, moves, repertoireColor), moves)
+	);
+	const hasCard = (n: TreeNode) => isOwn(n) && inScope.has(fenKey(n.fromFen));
+	const matures = (n: TreeNode) => hasCard(n) && matureKeys.has(`${fenKey(n.fromFen)}|${n.san}`);
+	const stats = $derived(computeStats(tree.roots, struggles, hasCard, matures));
 	const roots = $derived.by(() => {
 		sortByWeight(tree.roots, stats);
 		return [...tree.roots];
@@ -337,6 +352,7 @@
 		class:is-current={nodeId(n) === cursorId}
 		class:is-struggling={struggles(n)}
 		class:is-own={isOwn(n)}
+		class:is-mature={matures(n)}
 		onclick={() => select(n)}
 		onmouseenter={() => onPreviewFen(n.toFen)}
 		onmouseleave={() => onPreviewFen(null)}
@@ -345,12 +361,26 @@
 			>{label(n)}
 			{#if struggles(n)}<b>●</b>{/if}</span
 		>
-		{#if s && (s.leaves > 1 || s.struggling > 0 || s.transpositions > 0)}
-			<small title="Leaves, trouble spots, transpositions below this move">
-				{#if s.leaves > 1}{s.leaves} leaves{/if}
+		{#if s && (s.leaves > 1 || s.struggling > 0 || s.cards > 1 || s.transpositions > 0)}
+			<small
+				title={s.transpositions > 0
+					? 'Leaves, trouble spots, mature cards, transpositions below this move. Cards past a transposition are counted in its other branch.'
+					: 'Leaves, trouble spots, mature cards below this move'}
+			>
+				{#if s.leaves > 1}
+					{s.leaves}
+					<svg class="leaf" viewBox="0 0 16 16" role="img" aria-label="leaves">
+						<path
+							d="M15 1C7 1 3 4.5 3 9.5c0 1.3.3 2.4.9 3.2L1.5 15l.8.8 2.5-2.4c.9.7 2 1.1 3.2 1.1C13 14.5 15 9 15 1ZM5.2 12C6 9 8 6.800 11 5.200 8.600 7.200 7 9.400 6.200 12.400Z"
+						/>
+					</svg>
+				{/if}
 				{#if s.struggling > 0}<b>{s.leaves > 1 ? '· ' : ''}{s.struggling} ●</b>{/if}
+				{#if s.cards > 1}
+					{s.leaves > 1 || s.struggling > 0 ? '· ' : ''}{s.mature}/{s.cards} ✓
+				{/if}
 				{#if s.transpositions > 0}
-					{s.leaves > 1 || s.struggling > 0 ? '· ' : ''}{s.transpositions} ↪
+					{s.leaves > 1 || s.struggling > 0 || s.cards > 1 ? '· ' : ''}{s.transpositions} ↪
 				{/if}
 			</small>
 		{:else if !isOwn(n) && n.children.length === 0 && !n.isTransposition}
@@ -469,11 +499,11 @@
 	.canvas {
 		position: relative;
 	}
-	svg {
+	.canvas > svg {
 		position: absolute;
 		inset: 0;
 	}
-	path {
+	.canvas > svg path {
 		fill: none;
 		stroke: var(--color-border);
 		stroke-width: 1.5;
@@ -522,6 +552,12 @@
 	.node small {
 		color: var(--color-text-muted);
 	}
+	.leaf {
+		width: 12px;
+		height: 12px;
+		vertical-align: -2px;
+		fill: currentColor;
+	}
 	/* Your reply takes what it needs, the counts keep the rest of the box. */
 	.node + .node {
 		flex: none;
@@ -545,6 +581,10 @@
 	.node.is-own {
 		background: var(--color-accent);
 		color: #fff;
+	}
+	/* Mature card. Darkened so that the white text stays readable. */
+	.node.is-own.is-mature {
+		background: color-mix(in srgb, var(--color-success) 65%, #000);
 	}
 	.node.is-own small {
 		color: #fff;
