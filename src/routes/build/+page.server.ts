@@ -3,7 +3,7 @@
 // Grabs the active repertoire from the layout's shared data (via parent()),
 // then loads all existing moves for that repertoire so the board can show
 // what is already in the user's tree on first render. Also loads each
-// drillable move's FSRS card state (maturity, lapses), used by the graph
+// drillable move's FSRS card state (maturity, lapses), used by the tree
 // view to flag mature lines and recurring-error spots.
 //
 // If no repertoire is active (user hasn't created one yet), redirects to
@@ -45,8 +45,8 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 		);
 
 	// Load FSRS card state (maturity, lapses) for every drillable move in this
-	// repertoire, so the graph can flag mature lines and recurring-error
-	// spots. Only fields actually needed by the graph are selected — no
+	// repertoire, so the tree can flag mature lines and recurring-error
+	// spots. Only fields actually needed by the tree are selected — no
 	// stability/difficulty/due, those stay internal to the drill scheduler.
 	const cardStates = await db
 		.select({

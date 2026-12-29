@@ -61,7 +61,7 @@
 	const CAPTION_LINE = 14;
 	const NODE_W = 220;
 
-	// Same own/opponent distinction as the graph view.
+	// Own and opponent moves are told apart by the fill.
 	const isOwn = (n: TreeNode) => (n.ply % 2 === 1) === (repertoireColor === 'WHITE');
 
 	const overrides = new SvelteMap<string, boolean>();
@@ -577,7 +577,7 @@
 		border-color: var(--color-danger);
 		color: var(--color-danger);
 	}
-	/* Own moves are filled, as in the graph; struggle keeps a red border. */
+	/* Own moves are filled; struggle keeps a red border. */
 	.node.is-own {
 		background: var(--color-accent);
 		color: #fff;
@@ -598,7 +598,7 @@
 		border: 2px solid var(--color-danger);
 		color: #fff;
 	}
-	/* Same ring as the graph view: an accent ring is lost on a filled move. */
+	/* Not an accent ring: it is lost on a filled move. */
 	.node.is-current {
 		box-shadow: 0 0 0 3px var(--color-current);
 	}

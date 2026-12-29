@@ -44,14 +44,13 @@ shows candidate moves from multiple sources to help you choose your lines:
 - Stockfish engine evaluations
 
 You can annotate any move with notes, bulk-import variations from PGN files, and
-export your full repertoire as PGN. A graph view shows the repertoire as a network
-of positions, with markers for mature and struggling cards.
-The page opens on a horizontal tree view (Graph / Tree toggle) that lists
+export your full repertoire as PGN.
+The repertoire is shown as a horizontal tree that lists
 variations left to right, with collapsible branches and links between
 transpositions. A move of your opponent and your only reply to it share a box with
 two clickable halves; a move still waiting for an answer is marked "no reply". Opened on a line, it starts from the nearest branching above that
 position, and a centred view follows the board when it leaves the branch. Your own moves are filled,
-and the selected move is ringed, as in the graph. Branches are ordered by their
+and the selected move is ringed. Branches are ordered by their
 number of variations. A move with continuations shows its leaf, trouble-spot and
 transposition counts, shown once per box. A single leaf is not counted.
 Your moves with a mature card are filled in green, and a branch shows how many of

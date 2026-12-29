@@ -423,7 +423,7 @@ export const reviewLog = pgTable(
 
 // One row per user, repertoire and local calendar day: how many in-scope cards
 // the repertoire had and how many of them were "struggling" (the red dot on the
-// Build graph). Neither can be rebuilt from other tables, so this accumulates
+// Build tree). Neither can be rebuilt from other tables, so this accumulates
 // from deployment onward. Today's row is overwritten on each refresh.
 export const cardSnapshot = pgTable(
 	'card_snapshot',
