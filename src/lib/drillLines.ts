@@ -48,20 +48,15 @@ export interface LineEnumeration {
  * A "leaf" is any position with no outgoing edges. Each line is an ordered
  * list of LineSteps from the starting position to the leaf.
  *
- * Lead-in moves (before the repertoire's effective start position, see
- * getEffectiveStartFens) are still walked and auto-played for context,
- * but are never marked isUserMove, even when they fall on the user's own
- * turn. This mirrors card mode and the Gap Finder, which both exclude
- * lead-in positions from what's actively drilled: the "Set Start"
- * button in Build Mode promises exactly that ("moves before it won't be
- * drilled").
+ * Lead-in moves (before a custom start position) are still walked and
+ * auto-played for context, but are never marked isUserMove, even when they
+ * fall on the user's own turn: the "Set Start" button in Build Mode promises
+ * exactly that ("moves before it won't be drilled"). Card mode applies the
+ * same scope.
  *
- * `customStartFen` is the repertoire's startFen. The lead-in exclusion only
- * makes sense for a custom start position. When it is null,
- * getEffectiveStartFens would define scope as starting *after* the user's
- * own first move (a convention meant for SR-card/gap scoping, where the first
- * move itself is never quizzed); reusing that here would wrongly auto-play the
- * user's actual first move in every line.
+ * `customStartFen` is the repertoire's startFen. When it is null there is no
+ * lead-in: every user move is drilled, the first one included, as in card
+ * mode (see getCardStartFens).
  */
 export function enumerateLines(
 	moves: LineMove[],
