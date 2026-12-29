@@ -19,7 +19,7 @@ import {
 } from '#lib/db/schema.js';
 import { and, count, eq, lte } from 'drizzle-orm';
 import { fenKey } from '#lib/gaps.js';
-import { getEffectiveStartFens, buildInScopeFens } from '#lib/repertoire.js';
+import { getCardStartFens, buildInScopeFens } from '#lib/repertoire.js';
 
 export interface DueCounts {
 	drill: number;
@@ -32,7 +32,7 @@ type MoveRow = typeof userMove.$inferSelect;
 
 /**
  * Keeps only the cards whose fromFen is reachable from the repertoire's
- * effective start position — the same lead-in filter /drill applies, so a
+ * card start position — the same lead-in filter /drill applies, so a
  * count built on it matches what a drill session will actually offer.
  */
 export function scopeCards<C extends { fromFen: string }>(
@@ -40,12 +40,7 @@ export function scopeCards<C extends { fromFen: string }>(
 	moves: MoveRow[],
 	cards: C[]
 ): C[] {
-	const startFens = getEffectiveStartFens(
-		rep.startFen ?? null,
-		moves,
-		rep.color as 'WHITE' | 'BLACK'
-	);
-	const inScope = buildInScopeFens(startFens, moves);
+	const inScope = buildInScopeFens(getCardStartFens(rep.startFen ?? null), moves);
 	return cards.filter((c) => inScope.has(fenKey(c.fromFen)));
 }
 
