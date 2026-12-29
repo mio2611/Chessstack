@@ -14,7 +14,7 @@
 // lines), and an unbounded walk of such a graph would run out of memory.
 
 import { fenKey, STARTING_FEN } from '#lib/fen.js';
-import { buildInScopeFens, getEffectiveStartFens } from '#lib/repertoire.js';
+import { buildInScopeFens, getStartFens } from '#lib/repertoire.js';
 
 /** One step in a root-to-leaf line through the repertoire tree. */
 export interface LineStep {
@@ -56,7 +56,7 @@ export interface LineEnumeration {
  *
  * `customStartFen` is the repertoire's startFen. When it is null there is no
  * lead-in: every user move is drilled, the first one included, as in card
- * mode (see getCardStartFens).
+ * mode (see getStartFens).
  */
 export function enumerateLines(
 	moves: LineMove[],
@@ -71,9 +71,7 @@ export function enumerateLines(
 		else adj.set(key, [m]);
 	}
 
-	const inScope = customStartFen
-		? buildInScopeFens(getEffectiveStartFens(customStartFen, moves, color), moves)
-		: null;
+	const inScope = customStartFen ? buildInScopeFens(getStartFens(customStartFen), moves) : null;
 
 	const lines: LineStep[][] = [];
 	let truncated = false;

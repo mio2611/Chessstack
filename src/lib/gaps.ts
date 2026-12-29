@@ -12,7 +12,7 @@
 import { fenKey, STARTING_FEN } from '#lib/fen.js';
 import { lichessMoves } from '#lib/db/schema.js';
 import { and, inArray } from 'drizzle-orm';
-import { getEffectiveStartFens } from '#lib/repertoire.js';
+import { getStartFens } from '#lib/repertoire.js';
 import { gapRatingWindow } from '#lib/ratings.js';
 import type { db } from '#lib/db/index.js';
 export { fenKey, STARTING_FEN };
@@ -78,8 +78,8 @@ export function computeGaps(
 	// Deliberately no `moves.length === 0` early return: for an empty BLACK
 	// repertoire, the very starting position (White to move) is itself a
 	// legitimate opponent-turn position that should be checked for gaps
-	// (e.g. flagging that 1.e4 has no prepared response yet). getEffectiveStartFens
-	// already returns [STARTING_FEN] for an empty repertoire, and every loop
+	// (e.g. flagging that 1.e4 has no prepared response yet). getStartFens
+	// returns [STARTING_FEN] unless a custom start is set, and every loop
 	// below degrades safely to its base case with an empty `moves` array —
 	// removing this guard was the actual fix, not a substitute for one.
 
@@ -415,6 +415,6 @@ export async function loadGapData(
 		candidateMoves.push({ ...move, popularityPct });
 	}
 
-	const startFens = getEffectiveStartFens(startFen, moves, repColor);
+	const startFens = getStartFens(startFen);
 	return computeGaps(moves, candidateMoves, repColor, startFens, anchorScope);
 }

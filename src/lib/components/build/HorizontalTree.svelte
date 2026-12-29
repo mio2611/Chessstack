@@ -5,7 +5,7 @@
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { fenKey, STARTING_FEN } from '#lib/fen.js';
-	import { buildInScopeFens, getCardStartFens } from '#lib/repertoire.js';
+	import { buildInScopeFens, getStartFens } from '#lib/repertoire.js';
 	import { captionLines, ECO_BATCH_SIZE } from '#lib/openingNames.js';
 	import { isMature, isStrugglingCard } from '#lib/stats-aggregation.js';
 	import type { TreeNode } from './MoveTreeLine.svelte';
@@ -88,7 +88,7 @@
 	);
 	// Same scope as /drill: a card outside it is never offered for review, so it
 	// is neither counted nor shown as mature.
-	const inScope = $derived(buildInScopeFens(getCardStartFens(startFen), moves));
+	const inScope = $derived(buildInScopeFens(getStartFens(startFen), moves));
 	const hasCard = (n: TreeNode) => isOwn(n) && inScope.has(fenKey(n.fromFen));
 	const matures = (n: TreeNode) => hasCard(n) && matureKeys.has(`${fenKey(n.fromFen)}|${n.san}`);
 	const stats = $derived(computeStats(tree.roots, struggles, hasCard, matures));
