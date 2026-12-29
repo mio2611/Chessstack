@@ -170,9 +170,9 @@ check('no negatives keeps zero at the bottom', alignZero([0, 6], [0, 46]), {
 	b: [0, 50]
 });
 
-// 10. Struggling cards (red dot on the Build graph): 3+ lapses and not mature.
+// 10. Struggling cards (red dot on the Build tree): 3+ lapses and not mature.
 // Maturity is isMature everywhere (Anki's convention: 21 days or more), shared
-// by the graph, the dot and the /stats charts.
+// by the tree, the dot and the /stats charts.
 const card = (state: number | null, lapses: number | null, scheduledDays: number | null) => ({
 	state,
 	lapses,

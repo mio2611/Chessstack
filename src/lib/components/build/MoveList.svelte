@@ -11,7 +11,7 @@
 	Events:
 	  onNavigate(idx) — called when the user clicks a move to jump to that position
 	  onPreviewFen(fen) — called with the position after the hovered move, or null
-	    when the pointer leaves, so the board can preview it (same as the graph)
+	    when the pointer leaves, so the board can preview it (same as the tree)
 -->
 
 <script lang="ts">

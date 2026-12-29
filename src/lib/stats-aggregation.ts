@@ -246,14 +246,14 @@ export function alignZero(
 	return { a: widen(a), b: widen(b) };
 }
 
-// ─── Struggling cards (the red dot on the Build graph) ───────────────────────
+// ─── Struggling cards (the red dot on the Build tree) ────────────────────────
 
 /** A card with at least this many lapses that is not mature gets the red dot. */
 export const STRUGGLE_LAPSE_THRESHOLD = 3;
 
 /**
- * True when the Build graph shows the red dot on a card. Single source of truth
- * for GraphView and the /stats snapshots, so the dots and the chart cannot drift.
+ * True when the Build tree shows the red dot on a card. Single source of truth
+ * for HorizontalTree and the /stats snapshots, so the dots and the chart cannot drift.
  * Maturity is isMature above (Anki's convention, 21 days or more) everywhere.
  */
 export function isStrugglingCard(card: {
