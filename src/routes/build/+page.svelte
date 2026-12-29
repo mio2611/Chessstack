@@ -36,7 +36,6 @@
 	import EvalBar from '#lib/components/EvalBar.svelte';
 	import OpeningName from '#lib/components/OpeningName.svelte';
 	import MoveList from '#lib/components/build/MoveList.svelte';
-	import GraphView from '#lib/components/build/GraphView.svelte';
 	import HorizontalTree from '#lib/components/build/HorizontalTree.svelte';
 	import AnnotationModal from '#lib/components/build/AnnotationModal.svelte';
 	import ImportPgnModal from '#lib/components/build/ImportPgnModal.svelte';
@@ -52,8 +51,6 @@
 	import type { Key } from '@lichess-org/chessground/types';
 	import { tutorialStep } from '#lib/stores/tutorial.js';
 
-	// The graph stays available while the tree view is being validated in use.
-	let repertoireView = $state<'graph' | 'tree'>('tree');
 	let importOpen = $state(false);
 	let exporting = $state(false);
 	let exportDropdown = $state(false);
@@ -76,7 +73,7 @@
 
 	// ── Eval bar state ────────────────────────────────────────────────────────
 	let evalCp = $state<number | null>(null);
-	// Hover preview: the graph lets you preview a position on the board
+	// Hover preview: the tree lets you preview a position on the board
 	// without changing your actual working position (s.currentFen), so you
 	// can check neighboring/before/after positions without losing track of
 	// what you're editing. null = not previewing, show the real position.
@@ -354,47 +351,21 @@
 />
 
 <div class="page">
-	<!-- ── Graph column ─────────────────────────────────────────────────────── -->
-	<div class="graph-col">
-		<div class="view-toggle" role="group" aria-label="Repertoire view">
-			<button aria-pressed={repertoireView === 'graph'} onclick={() => (repertoireView = 'graph')}>
-				Graph
-			</button>
-			<button
-				aria-pressed={repertoireView === 'tree'}
-				onclick={() => {
-					previewFen = null;
-					repertoireView = 'tree';
-				}}
-			>
-				Tree
-			</button>
-		</div>
+	<!-- ── Tree column ──────────────────────────────────────────────────────── -->
+	<div class="tree-col">
 		<div class="view-body">
-			{#if repertoireView === 'graph'}
-				<GraphView
+			{#key data.repertoire.id}
+				<HorizontalTree
 					moves={s.moves}
 					currentFen={s.currentFen}
 					startFen={s.startFen}
 					repertoireColor={data.repertoire.color as 'WHITE' | 'BLACK'}
 					cardStates={data.cardStates}
+					focusOnLoad={!!data.jumpLine}
 					onNavigateToLine={s.navigateToLine}
 					onPreviewFen={(fen) => (previewFen = fen)}
 				/>
-			{:else}
-				{#key data.repertoire.id}
-					<HorizontalTree
-						moves={s.moves}
-						currentFen={s.currentFen}
-						startFen={s.startFen}
-						repertoireColor={data.repertoire.color as 'WHITE' | 'BLACK'}
-						cardStates={data.cardStates}
-						focusOnLoad={!!data.jumpLine}
-						onNavigateToLine={s.navigateToLine}
-						onPreviewFen={(fen) => (previewFen = fen)}
-					/>
-				{/key}
-			{/if}
+			{/key}
 		</div>
 	</div>
 
@@ -891,40 +862,18 @@
 		padding: var(--space-3);
 	}
 
-	.graph-col {
+	.tree-col {
 		width: 100%;
 		height: 50vh;
 		min-height: 320px;
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
 	}
 
 	.view-body {
 		flex: 1;
 		min-height: 0;
-	}
-
-	.view-toggle {
-		display: flex;
-		gap: var(--space-1, 4px);
-	}
-
-	.view-toggle button {
-		font: inherit;
-		font-size: 12px;
-		cursor: pointer;
-		color: var(--color-text-muted);
-		background: none;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-		padding: 2px 10px;
-	}
-
-	.view-toggle button[aria-pressed='true'] {
-		color: var(--color-accent);
-		border-color: var(--color-accent);
 	}
 
 	.board-inner {
@@ -957,7 +906,7 @@
 			padding: 0;
 		}
 
-		.graph-col {
+		.tree-col {
 			height: 75vh;
 		}
 	}
@@ -970,7 +919,7 @@
 			/*
 			 * .app-main (the shared root layout, used by every route) caps
 			 * content at max-width: 1400px, which was silently overriding
-			 * this rule — the graph needs more room than that cap allows.
+			 * this rule — the tree needs more room than that cap allows.
 			 * Rather than widen the shared layout for every page, break
 			 * .page out of it: width relative to the viewport, pulled back
 			 * to center via negative margins, capped at 2200px so it stays
