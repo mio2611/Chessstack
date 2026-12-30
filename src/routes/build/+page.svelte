@@ -304,7 +304,7 @@
 		s.dismissTransposition();
 	});
 
-	// One-time flag: have we already replayed the jump line from the URL param?
+	// One-time flag: have we already applied the jump line or FEN from the URL?
 	// Plain (non-reactive) variable so Svelte does not track it as a dependency.
 	let didJumpToLine = false;
 
@@ -312,8 +312,13 @@
 	// Runs on initial mount AND whenever `data` is refreshed.
 	$effect(() => {
 		const jumpLine = !didJumpToLine && data.jumpLine ? data.jumpLine : undefined;
-		if (jumpLine) didJumpToLine = true;
-		s.syncFromData(data.moves as Parameters<typeof s.syncFromData>[0], jumpLine);
+		const jumpFen = !didJumpToLine && !jumpLine ? data.jumpFen : null;
+		if (jumpLine || jumpFen) didJumpToLine = true;
+		const repertoireMoves = data.moves as Parameters<typeof s.syncFromData>[0];
+		s.syncFromData(repertoireMoves, jumpLine);
+		if (jumpFen) {
+			s.jumpToPosition(repertoireMoves, jumpFen, data.jumpPrefer?.split(',') ?? []);
+		}
 
 		// When arriving via a Gap Finder deep link, the jump line may include
 		// an opponent book move that isn't in the user's repertoire yet. Save
@@ -361,7 +366,7 @@
 					startFen={s.startFen}
 					repertoireColor={data.repertoire.color as 'WHITE' | 'BLACK'}
 					cardStates={data.cardStates}
-					focusOnLoad={!!data.jumpLine}
+					focusOnLoad={!!data.jumpLine || !!data.jumpFen}
 					onNavigateToLine={s.navigateToLine}
 					onPreviewFen={(fen) => (previewFen = fen)}
 				/>
