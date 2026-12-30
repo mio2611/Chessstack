@@ -1,7 +1,7 @@
 // Review mode page server.
 //
-// LOAD: returns the active repertoire, all its moves, the 20 most recent
-//       reviewed games for the history list, user settings, all imported games
+// LOAD: returns the active repertoire, the moves of all repertoires, the 20 most
+//       recent reviewed games for the history list, user settings, all imported games
 //       for the import tab, and all repertoires for multi-repertoire analysis.
 //       If ?importedGameId=N is in the URL, also loads that specific game for prefill.
 //
@@ -31,13 +31,10 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 
 	const userId = locals.user!.id;
 
-	// All moves in the active repertoire — passed to the client so the Svelte
-	// component can call analyzeGame via the form action without a second round-trip.
-	// (The action re-queries these on submission; the load data is for the history list.)
-	const moves = await db
-		.select()
-		.from(userMove)
-		.where(and(eq(userMove.userId, userId), eq(userMove.repertoireId, activeRepertoireId)));
+	// Moves of all the user's repertoires: the analysed repertoire is not always
+	// the active one (import flow, best match for a pasted PGN), and the client
+	// filters this list on it for its "already in your repertoire" checks.
+	const moves = await db.select().from(userMove).where(eq(userMove.userId, userId));
 
 	// Past reviewed games for this repertoire — displayed as a history list on the input screen.
 	const recentGames = await db
