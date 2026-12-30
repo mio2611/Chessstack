@@ -1144,34 +1144,40 @@
 		}
 	}
 
-	// Case 3b — OPPONENT_SURPRISE, phase 1: create a new repertoire, add the
-	// opponent's move to it, then continue as normal in phase 2.
+	// Case 3b — OPPONENT_SURPRISE, phase 1: create a new repertoire holding the
+	// game line up to and including the opponent's move, then continue as normal
+	// in phase 2.
 	async function handleAddOpponentMoveNewRep(issue: GameIssue): Promise<void> {
 		const name = newRepName.trim();
-		if (!name) return;
+		if (!name || !analysis) return;
 		actionLoading.set(issue.ply, true);
 		actionError.delete(issue.ply);
 		try {
-			// Create the new repertoire (same color as current analysis).
-			const repRes = await fetch('/api/repertoires', {
+			// issue.ply is 1-indexed, so this slice ends on the opponent's move.
+			const sans = analysis.sanHistory.slice(0, issue.ply);
+			const fens = analysis.fenHistory.slice(0, issue.ply);
+			const res = await fetch('/api/review/new-repertoire', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ name, color: analysedPlayerColor })
+				// Same color as current analysis.
+				body: JSON.stringify({ name, color: analysedPlayerColor, sans })
 			});
-			if (!repRes.ok) throw new Error('Failed to create repertoire');
-			const newRep = (await repRes.json()) as { id: number };
+			if (!res.ok) throw new Error('Failed to create repertoire');
+			const newRep = (await res.json()) as { id: number };
 
 			// Switch the rest of this review to use the new repertoire.
 			overrideRepertoireId = newRep.id;
-			addedOpponentMoves.clear(); // session additions belonged to the previous repertoire
 
-			// Add the opponent's move to the new repertoire.
-			await callApi('/api/review/add-move', {
-				repertoireId: newRep.id,
-				fromFen: issue.fromFen,
-				san: issue.playedSan
+			// Session additions belonged to the previous repertoire. Record the
+			// copied line instead: the page data does not hold the new moves.
+			addedUserMoves.clear();
+			addedOpponentMoves.clear();
+			const userTurn = analysedPlayerColor === 'WHITE' ? 'w' : 'b';
+			sans.forEach((san, i) => {
+				if (fens[i].split(' ')[1] === userTurn) addedUserMoves.set(fenKey(fens[i]), san);
+				else addedOpponentMoves.add(`${fenKey(fens[i])}|${san}`);
 			});
-			addedOpponentMoves.add(`${fenKey(issue.fromFen)}|${issue.playedSan}`);
+
 			opponentMoveAdded.add(issue.ply);
 			newRepIssuePly = null;
 			newRepName = '';
