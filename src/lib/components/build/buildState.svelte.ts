@@ -10,6 +10,7 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { Chess } from 'chess.js';
 import { playMove, playCapture } from '#lib/sounds.js';
 import { fenKey, STARTING_FEN } from '#lib/fen.js';
+import { findRepertoirePath } from '#lib/repertoirePath.js';
 import { findOrphanedMoveIds, treeRoots } from '#lib/moveOrphans.js';
 
 export { fenKey, STARTING_FEN };
@@ -186,6 +187,36 @@ export function createBuildState(params: CreateBuildStateParams) {
 		if (jumpLine) {
 			replayLine(jumpLine.split(',').filter(Boolean));
 		}
+	}
+
+	// Jump to a position reachable through saved repertoire moves. Takes the move
+	// list as an argument: reading the reactive `moves` here would make the calling
+	// $effect depend on it and reset the board after every added move.
+	function jumpToPosition(
+		repertoireMoves: RepertoireMove[],
+		targetFen: string,
+		preferred: string[]
+	): void {
+		const path = findRepertoirePath(repertoireMoves, targetFen, preferred);
+		if (!path) {
+			errorMsg = 'This position is not connected to the moves of this repertoire.';
+			return;
+		}
+		const history: NavEntry[] = path.map((m) => {
+			const squares = resolveSquares(m.fromFen, m.san);
+			return {
+				fromFen: m.fromFen,
+				toFen: m.toFen,
+				san: m.san,
+				from: squares?.[0] ?? '',
+				to: squares?.[1] ?? ''
+			};
+		});
+		const last = history[history.length - 1];
+		if (!last) return;
+		navHistory = history;
+		currentFen = last.toFen;
+		lastMove = [last.from, last.to];
 	}
 
 	// Save any moves from the replayed jump line that aren't already in the
@@ -759,6 +790,7 @@ export function createBuildState(params: CreateBuildStateParams) {
 
 		// Actions
 		syncFromData,
+		jumpToPosition,
 		saveJumpLineMoves,
 		handleMove,
 		handleUndo,

@@ -69,10 +69,18 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 	// to that position instead of starting at the opening.
 	const jumpLine = url.searchParams.get('line');
 
+	// Optional: a target position passed from the game review "Open in Build"
+	// button. The client walks saved repertoire moves to it and never writes.
+	// `prefer` (comma-separated SAN) only picks between transpositions.
+	const jumpFen = url.searchParams.get('fen');
+	const jumpPrefer = url.searchParams.get('prefer');
+
 	return {
 		repertoire: activeRep,
 		moves,
 		cardStates,
-		jumpLine
+		jumpLine,
+		jumpFen,
+		jumpPrefer
 	};
 };

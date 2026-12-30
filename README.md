@@ -91,7 +91,8 @@ prep view and export them as drill cards.
 
 For post-game review, paste a PGN or import games to see where you or your opponent
 deviated from your prep. You can add new moves to your repertoire right from the
-review screen.
+review screen. Once you have added a move, **Open in Build** opens the
+repertoire in a new tab at the position after the last move you added.
 
 The review screen can also scan a game for middlegame mistakes. The positions you
 keep become cards in the anti-blunder drill.
