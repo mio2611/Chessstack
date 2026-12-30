@@ -26,6 +26,7 @@
 	import OpeningName from '#lib/components/OpeningName.svelte';
 	import ReviewIssuePicker from '#lib/components/ReviewIssuePicker.svelte';
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import type { PageData } from './$types';
 	import type { GameAnalysis, GameIssue } from '#lib/pgn/index.js';
@@ -34,7 +35,7 @@
 	import type { DrawShape } from '@lichess-org/chessground/draw';
 	import type { Key } from '@lichess-org/chessground/types';
 	import { Chess } from 'chess.js';
-	import { STARTING_FEN, fenKey } from '#lib/fen.js';
+	import { STARTING_FEN, fenKey, toFullFen } from '#lib/fen.js';
 	import {
 		EngineUnavailableError,
 		evaluatePosition,
@@ -430,6 +431,46 @@
 
 	let saving = $state(false);
 	let savedId = $state<number | null>(null);
+
+	// Position after the last move added to a repertoire during this review:
+	// the target of the "Open in Build" button.
+	let lastAdded = $state<{ repertoireId: number; fen: string } | null>(null);
+	let openingBuild = $state(false);
+	let openBuildError = $state<string | null>(null);
+
+	function rememberAddedMove(repertoireId: number, fromFen: string, san: string): void {
+		const chess = new Chess(toFullFen(fromFen));
+		chess.move(san);
+		lastAdded = { repertoireId, fen: chess.fen() };
+		openBuildError = null;
+	}
+
+	async function openInBuild(): Promise<void> {
+		if (!lastAdded || !analysis || openingBuild) return;
+		const { repertoireId, fen } = lastAdded;
+		const prefer = analysis.sanHistory.slice(0, 80).join(',');
+		openBuildError = null;
+
+		// Open the tab inside the click handler, before any await: browsers block
+		// window.open() once the user gesture is over.
+		const tab = window.open('', '_blank');
+		if (!tab) {
+			openBuildError = 'The browser blocked the new tab. Allow pop-ups for this site.';
+			return;
+		}
+		tab.opener = null;
+		openingBuild = true;
+		try {
+			await callApi('/api/repertoires/active', { id: repertoireId });
+			const query = `fen=${encodeURIComponent(fen)}&prefer=${encodeURIComponent(prefer)}`;
+			tab.location.replace(`${resolve('/build')}?${query}`);
+		} catch {
+			tab.close();
+			openBuildError = 'Could not switch to the repertoire of this review.';
+		} finally {
+			openingBuild = false;
+		}
+	}
 	// Set when the anti-gaffe scan (not "Save Review") creates a minimal
 	// reviewed_game row for a pasted game with no imported_game_id yet.
 	// Deliberately separate from savedId, which drives pageState's "saved"
@@ -508,6 +549,8 @@
 			currentPlyIdx = 0;
 			notes = '';
 			savedId = null;
+			lastAdded = null;
+			openBuildError = null;
 			antiGaffeGameId = null;
 			antiGaffeCandidates = [];
 			antiGaffeMoveInputs.clear();
@@ -1109,6 +1152,7 @@
 				forceReplace: true
 			});
 			addedUserMoves.set(fenKey(issue.fromFen), issue.playedSan);
+			rememberAddedMove(overrideRepertoireId ?? data.repertoire.id, issue.fromFen, issue.playedSan);
 			resolveIssue(issue.ply);
 		} catch (e) {
 			actionError.set(
@@ -1133,6 +1177,7 @@
 				san: issue.playedSan
 			});
 			addedOpponentMoves.add(`${fenKey(issue.fromFen)}|${issue.playedSan}`);
+			rememberAddedMove(overrideRepertoireId ?? data.repertoire.id, issue.fromFen, issue.playedSan);
 			opponentMoveAdded.add(issue.ply);
 		} catch (e) {
 			actionError.set(
@@ -1167,6 +1212,7 @@
 
 			// Switch the rest of this review to use the new repertoire.
 			overrideRepertoireId = newRep.id;
+			rememberAddedMove(newRep.id, fens[fens.length - 1], sans[sans.length - 1]);
 
 			// Session additions belonged to the previous repertoire. Record the
 			// copied line instead: the page data does not hold the new moves.
@@ -1283,6 +1329,11 @@
 				san: leg.opponentSan
 			});
 			addedOpponentMoves.add(`${fenKey(leg.opponentFen)}|${leg.opponentSan}`);
+			rememberAddedMove(
+				overrideRepertoireId ?? data.repertoire.id,
+				leg.opponentFen,
+				leg.opponentSan
+			);
 			if (leg.transposition?.userPlayedCorrect) {
 				// Transposition and the user played the book move: keep walking the game
 				// instead of stopping here.
@@ -1330,6 +1381,7 @@
 				san
 			});
 			addedUserMoves.set(fenKey(fromFen), san);
+			rememberAddedMove(overrideRepertoireId ?? data.repertoire.id, fromFen, san);
 			// If the picked move matches the game continuation, try to chain-extend.
 			if (san === gameSan) {
 				const nextOpponentPly = issue.type === 'OPPONENT_SURPRISE' ? issue.ply + 2 : issue.ply + 1;
@@ -1364,6 +1416,7 @@
 				san
 			});
 			addedUserMoves.set(fenKey(leg.userFen), san);
+			rememberAddedMove(overrideRepertoireId ?? data.repertoire.id, leg.userFen, san);
 			if (san === leg.userSan) {
 				// Same move as the game — advance the chain.
 				const nextLeg = nextChainLeg(leg.plyInGame + 2);
@@ -1425,6 +1478,7 @@
 				forceReplace: true
 			});
 			addedUserMoves.set(fenKey(leg.userFen), leg.userSan);
+			rememberAddedMove(overrideRepertoireId ?? data.repertoire.id, leg.userFen, leg.userSan);
 			chainExtensions.delete(issuePly);
 			resolveIssue(issuePly);
 		} catch (e) {
@@ -1669,6 +1723,8 @@
 		analysis = null;
 		parsedPgn = null;
 		savedId = null;
+		lastAdded = null;
+		openBuildError = null;
 		antiGaffeGameId = null;
 		antiGaffeCandidates = [];
 		antiGaffeMoveInputs.clear();
@@ -2573,6 +2629,18 @@
 			     nothing to save a deviation review against. -->
 				{#if overrideRepertoireId !== null}
 					<div class="save-section">
+						{#if lastAdded}
+							<button
+								class="btn btn--secondary btn--full"
+								onclick={openInBuild}
+								disabled={openingBuild}
+							>
+								Open in Build ↗
+							</button>
+							{#if openBuildError}
+								<div class="action-error">{openBuildError}</div>
+							{/if}
+						{/if}
 						<textarea
 							class="notes-input"
 							rows="3"
@@ -2732,9 +2800,17 @@
 			{/if}
 			<div class="saved-actions">
 				<button class="btn btn--primary" onclick={reviewAnother}>Review another game</button>
+				{#if lastAdded}
+					<button class="btn btn--secondary" onclick={openInBuild} disabled={openingBuild}>
+						Open in Build ↗
+					</button>
+				{/if}
 				<a href="/drill" class="btn btn--secondary">Drill mode</a>
 				<a href="/build" class="btn btn--secondary">Build mode</a>
 			</div>
+			{#if openBuildError}
+				<div class="action-error">{openBuildError}</div>
+			{/if}
 		</div>
 	</div>
 {/if}
